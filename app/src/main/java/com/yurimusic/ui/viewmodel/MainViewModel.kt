@@ -1,0 +1,969 @@
+package com.yurimusic.ui.viewmodel
+
+import android.app.Application
+import android.content.ComponentName
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+import com.yurimusic.data.api.PlaylistImporterAndLyrics
+import com.yurimusic.data.api.YouTubeMusicClient
+import com.yurimusic.data.local.LocalLibraryStore
+import com.yurimusic.data.model.AudioQuality
+import com.yurimusic.data.model.EqualizerPreset
+import com.yurimusic.data.model.HomeShelf
+import com.yurimusic.data.model.LyricLine
+import com.yurimusic.data.model.MoodPreset
+import com.yurimusic.data.model.PlayerMode
+import com.yurimusic.data.model.RepeatMode
+import com.yurimusic.data.model.SearchFilter
+import com.yurimusic.data.model.SearchResults
+import com.yurimusic.data.model.StreamResult
+import com.yurimusic.data.model.VideoQuality
+import com.yurimusic.data.model.YuriArtist
+import com.yurimusic.data.model.YuriPlaylist
+import com.yurimusic.data.model.YuriTrack
+import com.yurimusic.player.YuriMediaService
+import com.yurimusic.widget.YuriMusicWidgetProvider
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val store = LocalLibraryStore(application)
+
+    // --- Onboarding & Taste State ---
+    private val _showOnboarding = MutableStateFlow(!store.isOnboardingDone())
+    val showOnboarding: StateFlow<Boolean> = _showOnboarding.asStateFlow()
+
+    // --- Artist Profile State ---
+    private val _openedArtist = MutableStateFlow<YuriArtist?>(null)
+    val openedArtist: StateFlow<YuriArtist?> = _openedArtist.asStateFlow()
+
+    private val _isArtistLoading = MutableStateFlow(false)
+    val isArtistLoading: StateFlow<Boolean> = _isArtistLoading.asStateFlow()
+
+    private val _followedArtists = MutableStateFlow(store.getFollowedArtists())
+    val followedArtists: StateFlow<List<YuriArtist>> = _followedArtists.asStateFlow()
+
+    private val _isImportingPlaylist = MutableStateFlow(false)
+    val isImportingPlaylist: StateFlow<Boolean> = _isImportingPlaylist.asStateFlow()
+
+    // --- Theme & Appearance Settings ---
+    private val _isMangaLight = MutableStateFlow(store.isMangaLight())
+    val isMangaLight: StateFlow<Boolean> = _isMangaLight.asStateFlow()
+
+    private val _accentColorArgb = MutableStateFlow(store.getAccentColorArgb())
+    val accentColorArgb: StateFlow<Long> = _accentColorArgb.asStateFlow()
+
+    private val _useStaticCover = MutableStateFlow(store.isStaticCover())
+    val useStaticCover: StateFlow<Boolean> = _useStaticCover.asStateFlow()
+
+    // --- Home State ---
+    private val _homeShelves = MutableStateFlow<List<HomeShelf>>(emptyList())
+    val homeShelves: StateFlow<List<HomeShelf>> = _homeShelves.asStateFlow()
+
+    private val _isHomeLoading = MutableStateFlow(false)
+    val isHomeLoading: StateFlow<Boolean> = _isHomeLoading.asStateFlow()
+
+    private val _selectedMood = MutableStateFlow<MoodPreset?>(null)
+    val selectedMood: StateFlow<MoodPreset?> = _selectedMood.asStateFlow()
+
+    // --- Search State ---
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchFilter = MutableStateFlow(SearchFilter.ALL)
+    val searchFilter: StateFlow<SearchFilter> = _searchFilter.asStateFlow()
+
+    private val _searchResults = MutableStateFlow(SearchResults())
+    val searchResults: StateFlow<SearchResults> = _searchResults.asStateFlow()
+
+    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
+
+    private val _searchHistory = MutableStateFlow(store.getSearchHistory())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    // --- Library & Playlist State ---
+    private val _likedTracks = MutableStateFlow(store.getLikedTracks())
+    val likedTracks: StateFlow<List<YuriTrack>> = _likedTracks.asStateFlow()
+
+    private val _historyTracks = MutableStateFlow(store.getHistory())
+    val historyTracks: StateFlow<List<YuriTrack>> = _historyTracks.asStateFlow()
+
+    private val _localPlaylists = MutableStateFlow(store.getPlaylists())
+    val localPlaylists: StateFlow<List<YuriPlaylist>> = _localPlaylists.asStateFlow()
+
+    private val _openedPlaylist = MutableStateFlow<YuriPlaylist?>(null)
+    val openedPlaylist: StateFlow<YuriPlaylist?> = _openedPlaylist.asStateFlow()
+
+    private val _isPlaylistLoading = MutableStateFlow(false)
+    val isPlaylistLoading: StateFlow<Boolean> = _isPlaylistLoading.asStateFlow()
+
+    // --- Player & Queue State ---
+    private val _currentTrack = MutableStateFlow<YuriTrack?>(null)
+    val currentTrack: StateFlow<YuriTrack?> = _currentTrack.asStateFlow()
+
+    private val _queue = MutableStateFlow<List<YuriTrack>>(emptyList())
+    val queue: StateFlow<List<YuriTrack>> = _queue.asStateFlow()
+
+    private val _currentIndex = MutableStateFlow(-1)
+    val currentIndex: StateFlow<Int> = _currentIndex.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _isBuffering = MutableStateFlow(false)
+    val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
+
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    private val _playerMode = MutableStateFlow(PlayerMode.AUDIO)
+    val playerMode: StateFlow<PlayerMode> = _playerMode.asStateFlow()
+
+    private val _hasVideoAvailable = MutableStateFlow(false)
+    val hasVideoAvailable: StateFlow<Boolean> = _hasVideoAvailable.asStateFlow()
+
+    private val _audioQuality = MutableStateFlow(AudioQuality.HIGH)
+    val audioQuality: StateFlow<AudioQuality> = _audioQuality.asStateFlow()
+
+    private val _videoQuality = MutableStateFlow(VideoQuality.P720)
+    val videoQuality: StateFlow<VideoQuality> = _videoQuality.asStateFlow()
+
+    private val _syncedLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
+    val syncedLyrics: StateFlow<List<LyricLine>> = _syncedLyrics.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
+    val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
+
+    private val _isShuffle = MutableStateFlow(false)
+    val isShuffle: StateFlow<Boolean> = _isShuffle.asStateFlow()
+
+    private val _isAutoplay = MutableStateFlow(true)
+    val isAutoplay: StateFlow<Boolean> = _isAutoplay.asStateFlow()
+
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    private val _playbackPitch = MutableStateFlow(1.0f)
+    val playbackPitch: StateFlow<Float> = _playbackPitch.asStateFlow()
+
+    private val _abLoopStartMs = MutableStateFlow<Long?>(null)
+    val abLoopStartMs: StateFlow<Long?> = _abLoopStartMs.asStateFlow()
+
+    private val _abLoopEndMs = MutableStateFlow<Long?>(null)
+    val abLoopEndMs: StateFlow<Long?> = _abLoopEndMs.asStateFlow()
+
+    private val _eqPreset = MutableStateFlow(EqualizerPreset.FLAT)
+    val eqPreset: StateFlow<EqualizerPreset> = _eqPreset.asStateFlow()
+
+    private val _sleepTimerMinutes = MutableStateFlow<Int?>(null)
+    val sleepTimerMinutes: StateFlow<Int?> = _sleepTimerMinutes.asStateFlow()
+
+    private val _sleepEndOfTrack = MutableStateFlow(false)
+    val sleepEndOfTrack: StateFlow<Boolean> = _sleepEndOfTrack.asStateFlow()
+
+    private val _lyricsText = MutableStateFlow<String?>(null)
+    val lyricsText: StateFlow<String?> = _lyricsText.asStateFlow()
+
+    private val _isLyricsLoading = MutableStateFlow(false)
+    val isLyricsLoading: StateFlow<Boolean> = _isLyricsLoading.asStateFlow()
+
+    private val _errorBanner = MutableStateFlow<String?>(null)
+    val errorBanner: StateFlow<String?> = _errorBanner.asStateFlow()
+
+    private var mediaController: MediaController? = null
+    private var currentStreamResult: StreamResult? = null
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var playJob: Job? = null
+    private var sleepJob: Job? = null
+    private var suggestionJob: Job? = null
+
+    init {
+        connectMediaService()
+        loadHome()
+        startProgressTicker()
+        YuriMediaService.actionDelegate = object : YuriMediaService.NotificationActionDelegate {
+            override fun onNotificationNext() {
+                playNext()
+            }
+
+            override fun onNotificationPrevious() {
+                playPrevious()
+            }
+
+            override fun onNotificationToggleShuffle(): Boolean {
+                toggleShuffle()
+                return _isShuffle.value
+            }
+
+            override fun onNotificationCycleRepeat(): Int {
+                cycleRepeatMode()
+                return _repeatMode.value.ordinal
+            }
+        }
+    }
+
+    private fun connectMediaService() {
+        val app = getApplication<Application>()
+        val token = SessionToken(app, ComponentName(app, YuriMediaService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        future.addListener({
+            try {
+                val controller = future.get()
+                mediaController = controller
+                controller.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        _isPlaying.value = isPlaying
+                        val t = _currentTrack.value
+                        if (t != null) {
+                            YuriMusicWidgetProvider.refreshAll(getApplication(), t.title, t.artist, isPlaying)
+                        }
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        _isBuffering.value = playbackState == Player.STATE_BUFFERING
+                        if (playbackState == Player.STATE_READY) {
+                            val d = controller.duration
+                            if (d > 0) _durationMs.value = d
+                        } else if (playbackState == Player.STATE_ENDED) {
+                            handleTrackEnded()
+                        }
+                    }
+                })
+            } catch (_: Exception) {
+            }
+        }, MoreExecutors.directExecutor())
+    }
+
+    fun getExoPlayer(): ExoPlayer? = YuriMediaService.sharedPlayer
+
+    private fun startProgressTicker() {
+        viewModelScope.launch {
+            while (true) {
+                delay(400)
+                val player = mediaController
+                if (player != null && player.isPlaying) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    _positionMs.value = pos
+                    if (player.duration > 0) {
+                        _durationMs.value = player.duration
+                    }
+                    val loopA = _abLoopStartMs.value
+                    val loopB = _abLoopEndMs.value
+                    if (loopA != null && loopB != null && loopB > loopA && pos >= loopB) {
+                        player.seekTo(loopA)
+                        _positionMs.value = loopA
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Onboarding & Artist Profile ---
+    fun completeOnboarding(
+        selectedChannels: List<YuriArtist>,
+        artistNames: List<String>,
+        genres: List<String>
+    ) {
+        if (selectedChannels.isNotEmpty()) {
+            _followedArtists.value = store.saveFollowedArtists(selectedChannels)
+        }
+        store.saveOnboardingPreferences(artistNames, genres)
+        _showOnboarding.value = false
+        loadHome()
+    }
+
+    fun reopenOnboarding() {
+        _showOnboarding.value = true
+    }
+
+    fun getPreferredArtists(): List<String> = store.getSelectedArtists()
+
+    fun getPreferredGenres(): List<String> = store.getSelectedGenres()
+
+    fun openArtistProfile(artistName: String, browseId: String? = null) {
+        _openedArtist.value = YuriArtist(
+            id = browseId ?: artistName,
+            name = artistName,
+            browseId = browseId
+        )
+        viewModelScope.launch {
+            _isArtistLoading.value = true
+            _openedArtist.value = YouTubeMusicClient.getArtistProfile(artistName, browseId)
+            _isArtistLoading.value = false
+        }
+    }
+
+    fun setMangaLight(enabled: Boolean) {
+        _isMangaLight.value = enabled
+        store.setMangaLight(enabled)
+    }
+
+    fun setAccentColorArgb(argb: Long) {
+        _accentColorArgb.value = argb
+        store.setAccentColorArgb(argb)
+    }
+
+    fun setStaticCover(staticCover: Boolean) {
+        _useStaticCover.value = staticCover
+        store.setStaticCover(staticCover)
+    }
+
+    fun updatePlaylistMetadata(playlistId: String, title: String, thumbnailUrl: String) {
+        _localPlaylists.value = store.updatePlaylistMetadata(playlistId, title, thumbnailUrl)
+        if (_openedPlaylist.value?.id == playlistId) {
+            _openedPlaylist.value = _localPlaylists.value.find { it.id == playlistId }
+        }
+    }
+
+    fun loadAllArtistSongs(artist: YuriArtist) {
+        viewModelScope.launch {
+            _isArtistLoading.value = true
+            val more = YouTubeMusicClient.search(artist.name, SearchFilter.SONGS).tracks
+                .filter {
+                    it.artist.contains(artist.name, ignoreCase = true) ||
+                        it.title.contains(artist.name, ignoreCase = true)
+                }
+            val merged = (artist.topTracks + more).distinctBy { it.id }
+            _openedArtist.value = artist.copy(topTracks = merged)
+            _isArtistLoading.value = false
+        }
+    }
+
+    fun closeArtistProfile() {
+        _openedArtist.value = null
+    }
+
+    fun toggleFollowArtist(artist: YuriArtist) {
+        _followedArtists.value = store.toggleFollowArtist(artist)
+    }
+
+    fun handleIncomingLink(rawUrl: String, onOpenLibrary: () -> Unit) {
+        val url = rawUrl.trim()
+        if (url.isBlank()) return
+
+        viewModelScope.launch {
+            // 1. Playlist links (YouTube, YT Music, Spotify, Deezer)
+            if (url.contains("list=", ignoreCase = true) || url.contains("/playlist/", ignoreCase = true)) {
+                _isImportingPlaylist.value = true
+                val imported = PlaylistImporterAndLyrics.importFromUrl(url)
+                _isImportingPlaylist.value = false
+                if (imported != null && imported.tracks.isNotEmpty()) {
+                    _localPlaylists.value = store.saveImportedPlaylist(imported)
+                    _openedPlaylist.value = imported
+                    onOpenLibrary()
+                    playTrack(imported.tracks.first(), imported.tracks)
+                } else {
+                    _errorBanner.value = "Could not import playlist link"
+                }
+                return@launch
+            }
+
+            // 2. YouTube / YT Music track links
+            val ytId = Regex("(?:[?&]v=|youtu\\.be/|/shorts/)([a-zA-Z0-9_-]{11})").find(url)?.groupValues?.getOrNull(1)
+            if (!ytId.isNullOrBlank()) {
+                val quickTrack = YuriTrack(
+                    id = ytId,
+                    title = "Loading YT Music...",
+                    artist = "YouTube Music"
+                )
+                playTrack(quickTrack)
+                // Enrich metadata from Up Next
+                val upNext = YouTubeMusicClient.getUpNextQueue(ytId)
+                upNext.tracks.firstOrNull { it.id == ytId }?.let { resolved ->
+                    _currentTrack.value = resolved
+                }
+                return@launch
+            }
+
+            // 3. Spotify or Deezer track/artist links -> search & play or open artist
+            val cleanQuery = url.substringAfterLast("/").substringBefore("?").replace("-", " ")
+            if (url.contains("/artist/", ignoreCase = true) && cleanQuery.isNotBlank()) {
+                openArtistProfile(cleanQuery)
+            } else if (url.contains("spotify.com", ignoreCase = true) || url.contains("deezer.com", ignoreCase = true)) {
+                val track = YouTubeMusicClient.search(cleanQuery, SearchFilter.SONGS).tracks.firstOrNull()
+                if (track != null) {
+                    playTrack(track)
+                } else {
+                    _errorBanner.value = "Could not find track from link"
+                }
+            }
+        }
+    }
+
+    fun importPlaylistFromUrl(url: String, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            _isImportingPlaylist.value = true
+            val imported = PlaylistImporterAndLyrics.importFromUrl(url)
+            _isImportingPlaylist.value = false
+            if (imported != null && imported.tracks.isNotEmpty()) {
+                _localPlaylists.value = store.saveImportedPlaylist(imported)
+                onDone(true, "Imported \"${imported.title}\" (${imported.tracks.size} tracks)")
+            } else {
+                onDone(false, "Could not import playlist. Check the YouTube, Spotify, or Deezer link.")
+            }
+        }
+    }
+
+    // --- Home & Moods ---
+    fun loadHome() {
+        viewModelScope.launch {
+            _isHomeLoading.value = true
+            _selectedMood.value = null
+            val shelves = YouTubeMusicClient.fetchHome(
+                favoriteChannels = _followedArtists.value,
+                preferredArtists = store.getSelectedArtists(),
+                preferredGenres = store.getSelectedGenres()
+            )
+            _homeShelves.value = shelves
+            _isHomeLoading.value = false
+        }
+    }
+
+    fun selectMood(mood: MoodPreset?) {
+        if (mood == null || mood == _selectedMood.value) {
+            loadHome()
+            return
+        }
+        _selectedMood.value = mood
+        viewModelScope.launch {
+            _isHomeLoading.value = true
+            val songRes = YouTubeMusicClient.search(mood.query, SearchFilter.SONGS)
+            val videoRes = YouTubeMusicClient.search("${mood.query} mv", SearchFilter.VIDEOS)
+            val plRes = YouTubeMusicClient.search(mood.query, SearchFilter.PLAYLISTS)
+            _homeShelves.value = listOfNotNull(
+                if (songRes.tracks.isNotEmpty()) HomeShelf(
+                    title = "${mood.label} // TRACKS",
+                    subtitle = "Curated YT Music Mix",
+                    badge = mood.tag,
+                    items = songRes.tracks
+                ) else null,
+                if (videoRes.tracks.isNotEmpty()) HomeShelf(
+                    title = "${mood.label} // MUSIC VIDEOS",
+                    subtitle = "Watch & Listen",
+                    badge = "MV",
+                    items = videoRes.tracks
+                ) else null,
+                if (plRes.playlists.isNotEmpty()) HomeShelf(
+                    title = "${mood.label} // PLAYLISTS",
+                    subtitle = "YT Music Collections",
+                    badge = "LIST",
+                    playlists = plRes.playlists
+                ) else null
+            )
+            _isHomeLoading.value = false
+        }
+    }
+
+    // --- Search ---
+    fun updateSearchQuery(q: String) {
+        _searchQuery.value = q
+        suggestionJob?.cancel()
+        if (q.isBlank()) {
+            _searchSuggestions.value = emptyList()
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(250)
+            _searchSuggestions.value = YouTubeMusicClient.getSearchSuggestions(q)
+        }
+    }
+
+    fun setSearchFilter(filter: SearchFilter) {
+        _searchFilter.value = filter
+        if (_searchQuery.value.isNotBlank()) {
+            performSearch(_searchQuery.value)
+        }
+    }
+
+    fun performSearch(query: String = _searchQuery.value) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        _searchQuery.value = clean
+        _searchSuggestions.value = emptyList()
+        _searchHistory.value = store.addSearchQuery(clean)
+
+        viewModelScope.launch {
+            _isSearching.value = true
+            _searchResults.value = YouTubeMusicClient.search(clean, _searchFilter.value)
+            _isSearching.value = false
+        }
+    }
+
+    // --- Playlists & Library ---
+    fun openPlaylist(playlist: YuriPlaylist) {
+        if (playlist.isLocal) {
+            _openedPlaylist.value = _localPlaylists.value.find { it.id == playlist.id } ?: playlist
+            return
+        }
+        _openedPlaylist.value = playlist
+        viewModelScope.launch {
+            _isPlaylistLoading.value = true
+            val fetched = YouTubeMusicClient.getPlaylistTracks(playlist.browseId)
+            if (fetched != null) {
+                _openedPlaylist.value = fetched
+            }
+            _isPlaylistLoading.value = false
+        }
+    }
+
+    fun closeOpenedPlaylist() {
+        _openedPlaylist.value = null
+    }
+
+    fun createPlaylist(title: String) {
+        _localPlaylists.value = store.createPlaylist(title)
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        _localPlaylists.value = store.deletePlaylist(playlistId)
+        if (_openedPlaylist.value?.id == playlistId) {
+            _openedPlaylist.value = null
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: YuriTrack) {
+        _localPlaylists.value = store.addTrackToPlaylist(playlistId, track)
+        if (_openedPlaylist.value?.id == playlistId) {
+            _openedPlaylist.value = _localPlaylists.value.find { it.id == playlistId }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        _localPlaylists.value = store.removeTrackFromPlaylist(playlistId, trackId)
+        if (_openedPlaylist.value?.id == playlistId) {
+            _openedPlaylist.value = _localPlaylists.value.find { it.id == playlistId }
+        }
+    }
+
+    fun toggleLike(track: YuriTrack) {
+        _likedTracks.value = store.toggleLike(track)
+    }
+
+    fun isTrackLiked(trackId: String): Boolean = _likedTracks.value.any { it.id == trackId }
+
+    // --- Playback & YT Music Queue Algorithm ---
+    fun playTrack(
+        track: YuriTrack,
+        fromPlaylist: List<YuriTrack>? = null,
+        playlistId: String? = track.playlistId
+    ) {
+        if (fromPlaylist != null && fromPlaylist.isNotEmpty()) {
+            _queue.value = fromPlaylist
+            _currentIndex.value = fromPlaylist.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        } else {
+            val existingIdx = _queue.value.indexOfFirst { it.id == track.id }
+            if (existingIdx >= 0) {
+                _currentIndex.value = existingIdx
+            } else {
+                _queue.value = listOf(track)
+                _currentIndex.value = 0
+            }
+        }
+
+        // If track is explicitly a Video from Video search, switch to VIDEO mode
+        if (track.isVideo && _playerMode.value != PlayerMode.VIDEO) {
+            _playerMode.value = PlayerMode.VIDEO
+        }
+
+        startPlayingTrack(track, fetchUpNext = fromPlaylist == null, playlistId = playlistId)
+    }
+
+    private fun startPlayingTrack(
+        track: YuriTrack,
+        fetchUpNext: Boolean,
+        playlistId: String? = track.playlistId
+    ) {
+        playJob?.cancel()
+        _currentTrack.value = track
+        _isBuffering.value = true
+        _positionMs.value = 0L
+        _durationMs.value = track.durationSeconds * 1000L
+        _syncedLyrics.value = emptyList()
+        _lyricsText.value = null
+        _hasVideoAvailable.value = false
+        _errorBanner.value = null
+        _historyTracks.value = store.recordHistory(track)
+
+        playJob = viewModelScope.launch {
+            // Fetch YT Music Up Next queue + Synced LRC / YT Music Lyrics in parallel
+            launch {
+                val upNext = YouTubeMusicClient.getUpNextQueue(track.id, playlistId)
+                if (fetchUpNext && upNext.tracks.isNotEmpty()) {
+                    val merged = (listOf(track) + upNext.tracks.filterNot { it.id == track.id })
+                    _queue.value = merged
+                    _currentIndex.value = 0
+                }
+                _isLyricsLoading.value = true
+                val (lrcLines, plainText) = PlaylistImporterAndLyrics.getSyncedLyrics(
+                    title = track.title,
+                    artist = track.artist,
+                    lyricsBrowseId = upNext.lyricsBrowseId
+                )
+                _syncedLyrics.value = lrcLines
+                _lyricsText.value = plainText
+                _isLyricsLoading.value = false
+            }
+
+            // Resolve playable Audio & Video stream URLs with selected quality
+            val streams = YouTubeMusicClient.resolveStreams(
+                videoId = track.id,
+                audioQuality = _audioQuality.value,
+                videoQuality = _videoQuality.value
+            )
+            if (streams == null) {
+                _isBuffering.value = false
+                _errorBanner.value = "Failed to load stream for ${track.title}"
+                return@launch
+            }
+            currentStreamResult = streams
+            _hasVideoAvailable.value = streams.hasVideo
+            if (!streams.hasVideo && _playerMode.value == PlayerMode.VIDEO) {
+                _playerMode.value = PlayerMode.AUDIO
+            }
+            if (streams.durationMs > 0) {
+                _durationMs.value = streams.durationMs
+            }
+
+            val urlToPlay = if (_playerMode.value == PlayerMode.VIDEO && streams.hasVideo) {
+                streams.videoUrl ?: streams.audioUrl
+            } else {
+                streams.audioUrl ?: streams.videoUrl
+            }
+
+            if (urlToPlay.isNullOrBlank()) {
+                _isBuffering.value = false
+                _errorBanner.value = "No playable stream found"
+                return@launch
+            }
+
+            playUrlOnController(urlToPlay, track, startPositionMs = 0L)
+        }
+    }
+
+    private fun playUrlOnController(url: String, track: YuriTrack, startPositionMs: Long) {
+        val controller = mediaController ?: return
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setDisplayTitle(track.title)
+            .setArtist(track.artist)
+            .setSubtitle(track.artist)
+            .setArtworkUri(Uri.parse(track.highResThumbnail))
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(url)
+            .setMediaMetadata(metadata)
+            .build()
+
+        controller.stop()
+        controller.clearMediaItems()
+        controller.setMediaItem(mediaItem, startPositionMs)
+        controller.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
+        controller.prepare()
+        controller.play()
+        applyEqualizer(_eqPreset.value)
+        YuriMusicWidgetProvider.refreshAll(getApplication(), track.title, track.artist, true)
+    }
+
+    fun togglePlayPause() {
+        val controller = mediaController ?: return
+        if (controller.isPlaying) {
+            controller.pause()
+        } else {
+            controller.play()
+        }
+    }
+
+    fun seekTo(ms: Long) {
+        mediaController?.seekTo(ms.coerceAtLeast(0L))
+        _positionMs.value = ms.coerceAtLeast(0L)
+    }
+
+    fun togglePlayerMode() {
+        if (!_hasVideoAvailable.value && _playerMode.value == PlayerMode.AUDIO) return
+        val newMode = if (_playerMode.value == PlayerMode.AUDIO) PlayerMode.VIDEO else PlayerMode.AUDIO
+        _playerMode.value = newMode
+        val track = _currentTrack.value ?: return
+        val streams = currentStreamResult ?: return
+        val currentPos = mediaController?.currentPosition ?: _positionMs.value
+        val targetUrl = if (newMode == PlayerMode.VIDEO && streams.hasVideo) {
+            streams.videoUrl ?: streams.audioUrl
+        } else {
+            streams.audioUrl ?: streams.videoUrl
+        }
+        if (!targetUrl.isNullOrBlank()) {
+            playUrlOnController(targetUrl, track, startPositionMs = currentPos)
+        }
+    }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        _audioQuality.value = quality
+        reloadCurrentWithQuality()
+    }
+
+    fun setVideoQuality(quality: VideoQuality) {
+        _videoQuality.value = quality
+        reloadCurrentWithQuality()
+    }
+
+    private fun reloadCurrentWithQuality() {
+        val track = _currentTrack.value ?: return
+        val currentPos = mediaController?.currentPosition ?: _positionMs.value
+        viewModelScope.launch {
+            val streams = YouTubeMusicClient.resolveStreams(
+                videoId = track.id,
+                audioQuality = _audioQuality.value,
+                videoQuality = _videoQuality.value
+            ) ?: return@launch
+            currentStreamResult = streams
+            _hasVideoAvailable.value = streams.hasVideo
+            val targetUrl = if (_playerMode.value == PlayerMode.VIDEO && streams.hasVideo) {
+                streams.videoUrl ?: streams.audioUrl
+            } else {
+                streams.audioUrl ?: streams.videoUrl
+            }
+            if (!targetUrl.isNullOrBlank()) {
+                playUrlOnController(targetUrl, track, startPositionMs = currentPos)
+            }
+        }
+    }
+
+    fun playNext() {
+        val q = _queue.value
+        if (q.isEmpty()) return
+
+        if (_isShuffle.value && q.size > 1) {
+            val nextIdx = (q.indices).filter { it != _currentIndex.value }.random()
+            _currentIndex.value = nextIdx
+            startPlayingTrack(q[nextIdx], fetchUpNext = false)
+            return
+        }
+
+        val nextIdx = _currentIndex.value + 1
+        if (nextIdx < q.size) {
+            _currentIndex.value = nextIdx
+            startPlayingTrack(q[nextIdx], fetchUpNext = false)
+            // Pre-fetch more YT Music recommendations if near end of queue
+            if (nextIdx >= q.size - 2 && _isAutoplay.value) {
+                extendQueueFromYTMusic(q[nextIdx])
+            }
+        } else if (_repeatMode.value == RepeatMode.ALL) {
+            _currentIndex.value = 0
+            startPlayingTrack(q[0], fetchUpNext = false)
+        } else if (_isAutoplay.value) {
+            val lastTrack = q.last()
+            viewModelScope.launch {
+                val upNext = YouTubeMusicClient.getUpNextQueue(lastTrack.id, lastTrack.playlistId)
+                val fresh = upNext.tracks.filter { candidate -> q.none { it.id == candidate.id } }
+                if (fresh.isNotEmpty()) {
+                    val updated = q + fresh
+                    _queue.value = updated
+                    val idx = q.size
+                    _currentIndex.value = idx
+                    startPlayingTrack(updated[idx], fetchUpNext = false)
+                }
+            }
+        }
+    }
+
+    fun playPrevious() {
+        val pos = mediaController?.currentPosition ?: 0L
+        if (pos > 3000L) {
+            seekTo(0L)
+            return
+        }
+        val q = _queue.value
+        if (q.isEmpty()) return
+        val prevIdx = _currentIndex.value - 1
+        if (prevIdx >= 0) {
+            _currentIndex.value = prevIdx
+            startPlayingTrack(q[prevIdx], fetchUpNext = false)
+        } else if (_repeatMode.value == RepeatMode.ALL) {
+            _currentIndex.value = q.lastIndex
+            startPlayingTrack(q.last(), fetchUpNext = false)
+        } else {
+            seekTo(0L)
+        }
+    }
+
+    private fun handleTrackEnded() {
+        if (_sleepEndOfTrack.value) {
+            _sleepEndOfTrack.value = false
+            _sleepTimerMinutes.value = null
+            mediaController?.pause()
+            return
+        }
+        if (_repeatMode.value == RepeatMode.ONE) {
+            seekTo(0L)
+            mediaController?.play()
+            return
+        }
+        playNext()
+    }
+
+    private fun extendQueueFromYTMusic(seedTrack: YuriTrack) {
+        viewModelScope.launch {
+            val upNext = YouTubeMusicClient.getUpNextQueue(seedTrack.id, seedTrack.playlistId)
+            val currentIds = _queue.value.map { it.id }.toSet()
+            val fresh = upNext.tracks.filterNot { it.id in currentIds }
+            if (fresh.isNotEmpty()) {
+                _queue.value = _queue.value + fresh
+            }
+        }
+    }
+
+    // --- Queue Controls ---
+    fun addToQueue(track: YuriTrack) {
+        if (_queue.value.none { it.id == track.id }) {
+            _queue.value = _queue.value + track
+        }
+    }
+
+    fun playNextInQueue(track: YuriTrack) {
+        val current = _queue.value.filterNot { it.id == track.id }.toMutableList()
+        val insertAt = (_currentIndex.value + 1).coerceIn(0, current.size)
+        current.add(insertAt, track)
+        _queue.value = current
+    }
+
+    fun removeFromQueue(index: Int) {
+        val q = _queue.value.toMutableList()
+        if (index !in q.indices || index == _currentIndex.value) return
+        q.removeAt(index)
+        if (index < _currentIndex.value) {
+            _currentIndex.value = (_currentIndex.value - 1).coerceAtLeast(0)
+        }
+        _queue.value = q
+    }
+
+    fun playQueueIndex(index: Int) {
+        val q = _queue.value
+        if (index !in q.indices) return
+        _currentIndex.value = index
+        startPlayingTrack(q[index], fetchUpNext = false)
+    }
+
+    // --- Modes & Audio Effects ---
+    fun toggleShuffle() {
+        _isShuffle.value = !_isShuffle.value
+    }
+
+    fun cycleRepeatMode() {
+        _repeatMode.value = when (_repeatMode.value) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+    }
+
+    fun toggleAutoplay() {
+        _isAutoplay.value = !_isAutoplay.value
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _playbackSpeed.value = speed
+        mediaController?.playbackParameters = PlaybackParameters(speed, _playbackPitch.value)
+    }
+
+    fun setSpeedAndPitch(speed: Float, pitch: Float) {
+        _playbackSpeed.value = speed
+        _playbackPitch.value = pitch
+        mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
+    }
+
+    fun setAbLoopA() {
+        _abLoopStartMs.value = mediaController?.currentPosition ?: _positionMs.value
+    }
+
+    fun setAbLoopB() {
+        _abLoopEndMs.value = mediaController?.currentPosition ?: _positionMs.value
+    }
+
+    fun clearAbLoop() {
+        _abLoopStartMs.value = null
+        _abLoopEndMs.value = null
+    }
+
+    @OptIn(UnstableApi::class)
+    fun applyEqualizer(preset: EqualizerPreset) {
+        _eqPreset.value = preset
+        val sessionId = YuriMediaService.sharedPlayer?.audioSessionId ?: return
+        if (sessionId <= 0) return
+        try {
+            if (equalizer == null) {
+                equalizer = Equalizer(0, sessionId).apply { enabled = true }
+            }
+            if (bassBoost == null) {
+                bassBoost = BassBoost(0, sessionId).apply { enabled = true }
+            }
+            val eq = equalizer ?: return
+            val bands = eq.numberOfBands.toInt()
+            for (i in 0 until bands.coerceAtMost(preset.bandLevels.size)) {
+                eq.setBandLevel(i.toShort(), preset.bandLevels[i])
+            }
+            val bassStrength: Short = when (preset) {
+                EqualizerPreset.BASS_BOOST -> 750
+                EqualizerPreset.ROCK_MITSUKI, EqualizerPreset.LIVE_HOUSE -> 450
+                else -> 150
+            }
+            bassBoost?.setStrength(bassStrength)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setSleepTimer(minutes: Int?, endOfTrack: Boolean = false) {
+        sleepJob?.cancel()
+        _sleepEndOfTrack.value = endOfTrack
+        _sleepTimerMinutes.value = minutes
+        if (minutes != null && minutes > 0) {
+            sleepJob = viewModelScope.launch {
+                var remaining = minutes
+                while (remaining > 0) {
+                    delay(60_000L)
+                    remaining--
+                    _sleepTimerMinutes.value = remaining
+                }
+                _sleepTimerMinutes.value = null
+                mediaController?.pause()
+            }
+        }
+    }
+
+    fun clearError() {
+        _errorBanner.value = null
+    }
+
+    override fun onCleared() {
+        equalizer?.release()
+        bassBoost?.release()
+        mediaController?.release()
+        super.onCleared()
+    }
+}

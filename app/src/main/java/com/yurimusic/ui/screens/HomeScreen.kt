@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -150,19 +151,30 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
-                item {
-                    BrutalistChip(
-                        label = "For You",
-                        selected = selectedMood == null,
-                        onClick = { onSelectMood(null) }
-                    )
-                }
-                items(MoodPreset.entries) { mood ->
-                    BrutalistChip(
-                        label = mood.label,
-                        selected = selectedMood == mood,
-                        onClick = { onSelectMood(mood) }
-                    )
+                if (selectedMood != null) {
+                    // Spotify: a filter is on → ✕ to clear it, only that chip stays
+                    item(key = "clear") {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(p.surfaceElevated)
+                                .clickable { onSelectMood(null) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Close, "Clear filter", tint = p.ink, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    item(key = "sel") {
+                        BrutalistChip(label = selectedMood.label, selected = true, onClick = { onSelectMood(null) })
+                    }
+                } else {
+                    item(key = "all") {
+                        BrutalistChip(label = "All", selected = true, onClick = { onSelectMood(null) })
+                    }
+                    items(MoodPreset.entries, key = { it.name }) { mood ->
+                        BrutalistChip(label = mood.label, selected = false, onClick = { onSelectMood(mood) })
+                    }
                 }
             }
         }

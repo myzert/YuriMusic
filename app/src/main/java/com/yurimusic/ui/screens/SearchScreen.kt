@@ -147,6 +147,16 @@ fun SearchScreen(
             onSubmit = { submit(query) }
         )
 
+        if (isSearching && hasResults) {
+            androidx.compose.material3.LinearProgressIndicator(
+                color = p.accent,
+                trackColor = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(2.dp)
+            )
+        }
         if (hasResults || isSearching) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -161,13 +171,13 @@ fun SearchScreen(
         }
 
         when {
-            showSuggestions && !hasResults -> SuggestionList(
+            showSuggestions && !hasResults && !isSearching -> SuggestionList(
                 suggestions = suggestions,
                 onPick = { submit(it) },
                 onFill = onQueryChange
             )
 
-            isSearching -> Box(
+            isSearching && !hasResults -> Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(200.dp),

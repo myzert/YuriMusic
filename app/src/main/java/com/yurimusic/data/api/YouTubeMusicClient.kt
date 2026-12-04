@@ -201,12 +201,29 @@ object YouTubeMusicClient {
         shelves
     }
 
-    private suspend fun findBestArtistMatch(artistName: String): YuriArtist? {
+    suspend fun findBestArtistMatch(artistName: String): YuriArtist? {
         val candidates = search(artistName, SearchFilter.ARTISTS).artists
         if (candidates.isEmpty()) return null
-        return candidates.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.name.startsWith(artistName, ignoreCase = true) }
-            ?: candidates.firstOrNull()
+        // Compare names without case/punctuation ("tuki." == "tuki"), and when several
+        // channels share the name pick the one with the biggest audience.
+        val target = normalizeName(artistName)
+        val same = candidates.filter { normalizeName(it.name) == target }
+        if (same.isNotEmpty()) return same.maxByOrNull { audienceOf(it.subtitle) }
+        return candidates.firstOrNull { normalizeName(it.name).startsWith(target) }
+            ?: candidates.first()
+    }
+
+    private fun normalizeName(name: String): String =
+        name.lowercase().filter { it.isLetterOrDigit() }
+
+    /** "Artist • 12.7M monthly audience" -> 12_700_000 */
+    private fun audienceOf(subtitle: String): Double {
+        val m = Regex("([\\d.,]+)\\s*([KMB]?)\\s*(monthly|subscribers)", RegexOption.IGNORE_CASE)
+            .find(subtitle) ?: return 0.0
+        val n = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return 0.0
+        return n * when (m.groupValues[2].uppercase()) {
+            "K" -> 1e3; "M" -> 1e6; "B" -> 1e9; else -> 1.0
+        }
     }
 
     suspend fun getArtistProfile(artistName: String, browseId: String? = null): YuriArtist =

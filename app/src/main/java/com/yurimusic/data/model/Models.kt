@@ -149,12 +149,12 @@ enum class EqualizerPreset(val label: String, val bandLevels: List<Short>) {
 }
 
 enum class MoodPreset(val label: String, val query: String, val tag: String) {
-    GREEN_YURI("Green Yuri", "indie rock alternative shoegaze japanese rock", "SIDE A"),
-    JROCK_ANIME("J-Rock / Anime", "japanese rock anime opening", "LIVE"),
-    GRUNGE_90S("90s Grunge", "nirvana smashing pumpkins 90s alternative rock", "VINYL"),
-    CITY_POP("Night Drive", "japanese city pop midnight chill", "TAPE"),
-    INDIE_CHILL("After School", "indie bedroom pop acoustic chill", "CHILL"),
-    HIGH_ENERGY("Riot / Punk", "punk rock energetic guitar riff", "LOUD")
+    JROCK_ANIME("Anime", "anime opening japanese rock", "Anime"),
+    GREEN_YURI("J-Rock", "japanese indie rock alternative", "J-Rock"),
+    INDIE_CHILL("Chill", "indie bedroom pop acoustic chill", "Chill"),
+    HIGH_ENERGY("Energize", "energetic rock punk upbeat", "Energize"),
+    CITY_POP("Night drive", "japanese city pop night drive", "Night"),
+    GRUNGE_90S("90s", "90s alternative rock hits", "90s")
 }
 
 object OnboardingCatalog {

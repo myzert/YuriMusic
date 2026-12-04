@@ -20,16 +20,22 @@
 
 package com.yurimusic.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,35 +44,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,15 +88,28 @@ import coil.compose.AsyncImage
 import com.yurimusic.data.api.YouTubeMusicClient
 import com.yurimusic.data.model.OnboardingCatalog
 import com.yurimusic.data.model.YuriArtist
-import com.yurimusic.ui.components.BrutalistBox
-import com.yurimusic.ui.components.BrutalistChip
-import com.yurimusic.ui.components.BrutalistSticker
-import com.yurimusic.ui.components.GreenYuriMangaBackground
 import com.yurimusic.ui.theme.LocalYuriPalette
-import com.yurimusic.ui.theme.YuriColors
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
+/** Spotify-style genre tiles: name to colour. */
+private val GenreColors = listOf(
+    0xFFE13300, 0xFF8D67AB, 0xFF1E3264, 0xFF608108, 0xFFE8115B, 0xFF148A08,
+    0xFF503750, 0xFF477D95, 0xFFDC148C, 0xFFBA5D07, 0xFF7D4B32, 0xFF0D73EC,
+    0xFF27856A, 0xFFAF2896
+)
+
+private val ExtraGenres = listOf("Anime", "K-Pop", "Pop", "Hip-Hop", "Acoustic", "Jazz")
+
+private fun sameArtist(a: YuriArtist, b: YuriArtist): Boolean =
+    (!a.browseId.isNullOrBlank() && a.browseId == b.browseId) || a.name.equals(b.name, ignoreCase = true)
+
+/**
+ * First-run setup, Spotify style:
+ *  1. "Choose artists you like": real artist channels with photos, live search.
+ *  2. "What do you like to listen to?": colour genre tiles.
+ */
 @Composable
 fun OnboardingScreen(
     initialChannels: List<YuriArtist> = emptyList(),
@@ -91,408 +118,373 @@ fun OnboardingScreen(
     onFinish: (channels: List<YuriArtist>, artists: List<String>, genres: List<String>) -> Unit
 ) {
     val p = LocalYuriPalette.current
-    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf(0) }
 
-    var selectedChannels by remember { mutableStateOf(initialChannels) }
-    var availableArtists by remember {
-        mutableStateOf((OnboardingCatalog.starterArtists + initialArtists).distinct())
-    }
-    var availableGenres by remember {
-        mutableStateOf((OnboardingCatalog.starterGenres + initialGenres).distinct())
-    }
-    var selectedArtists by remember {
-        mutableStateOf(
-            if (initialArtists.isNotEmpty()) initialArtists.toSet()
-            else if (initialChannels.isNotEmpty()) initialChannels.map { it.name }.toSet()
-            else setOf("Ado", "Kessoku Band", "Asian Kung-Fu Generation")
-        )
-    }
-    var selectedGenres by remember {
-        mutableStateOf(
-            if (initialGenres.isNotEmpty()) initialGenres.toSet()
-            else setOf("J-Rock", "Indie Rock")
-        )
+    // Selected artists are real channels (browseId + photo), not just names
+    val selected = remember { mutableStateListOf<YuriArtist>().apply { addAll(initialChannels) } }
+    var genres by remember {
+        mutableStateOf(initialGenres.toSet())
     }
 
-    var channelQuery by remember { mutableStateOf("") }
-    var channelResults by remember { mutableStateOf<List<YuriArtist>>(emptyList()) }
-    var isSearchingChannels by remember { mutableStateOf(false) }
-    var customGenreInput by remember { mutableStateOf("") }
-
-    fun searchRealChannels() {
-        val q = channelQuery.trim()
-        if (q.isBlank()) return
-        scope.launch {
-            isSearchingChannels = true
-            channelResults = YouTubeMusicClient.searchArtistChannels(q)
-            isSearchingChannels = false
+    // Starter grid: resolve each suggested name to its real YouTube Music channel (photo)
+    val starterNames = remember { (initialArtists + OnboardingCatalog.starterArtists).distinct() }
+    val starters = remember { mutableStateListOf<YuriArtist>() }
+    var startersLoading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val resolved = kotlinx.coroutines.coroutineScope {
+            starterNames.map { name ->
+                async { runCatching { YouTubeMusicClient.findBestArtistMatch(name) }.getOrNull() }
+            }.awaitAll()
         }
+        starters.clear()
+        starters.addAll(resolved.filterNotNull().distinctBy { it.browseId ?: it.name })
+        startersLoading = false
     }
 
-    fun toggleChannel(channel: YuriArtist) {
-        val exists = selectedChannels.any {
-            (!channel.browseId.isNullOrBlank() && it.browseId == channel.browseId) ||
-                it.name.equals(channel.name, ignoreCase = true)
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<YuriArtist>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) {
+            results = emptyList(); searching = false; return@LaunchedEffect
         }
-        selectedChannels = if (exists) {
-            selectedChannels.filterNot {
-                (!channel.browseId.isNullOrBlank() && it.browseId == channel.browseId) ||
-                    it.name.equals(channel.name, ignoreCase = true)
-            }
-        } else {
-            listOf(channel) + selectedChannels
-        }
-        if (channel.name !in availableArtists) {
-            availableArtists = listOf(channel.name) + availableArtists
-        }
-        selectedArtists = if (exists) selectedArtists - channel.name else selectedArtists + channel.name
+        searching = true
+        delay(350) // debounce while typing
+        results = runCatching { YouTubeMusicClient.searchArtistChannels(q) }.getOrDefault(emptyList())
+        searching = false
     }
 
-    fun addCustomGenre() {
-        val clean = customGenreInput.trim()
-        if (clean.isNotBlank()) {
-            if (clean !in availableGenres) availableGenres = listOf(clean) + availableGenres
-            selectedGenres = selectedGenres + clean
-            customGenreInput = ""
-        }
+    fun toggle(a: YuriArtist) {
+        val i = selected.indexOfFirst { sameArtist(it, a) }
+        if (i >= 0) selected.removeAt(i) else selected.add(a)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        GreenYuriMangaBackground()
+    fun finish() {
+        onFinish(selected.toList(), selected.map { it.name }, genres.toList())
+    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BrutalistSticker(text = "YURIMUSIC // CHANNELS")
-                Text(
-                    text = "SKIP",
-                    color = p.muted,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    modifier = Modifier.clickable {
-                        onFinish(selectedChannels, selectedArtists.toList(), selectedGenres.toList())
-                    }
-                )
-            }
+    BackHandler(enabled = step == 1) { step = 0 }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = "Favorite Channels",
-                color = p.ink,
-                fontWeight = FontWeight.Bold,
-                fontSize = 26.sp
-            )
-            Text(
-                text = "Search & pick real YouTube Music artist channels + genres.",
-                color = p.muted,
-                fontSize = 13.sp
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    text = "1. SEARCH REAL ARTIST CHANNELS",
-                    color = p.accent,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                CustomTagInputRow(
-                    value = channelQuery,
-                    placeholder = "Search official channel (e.g. Ado, Eve)...",
-                    actionLabel = "FIND",
-                    isSearch = true,
-                    onValueChange = { channelQuery = it },
-                    onAction = ::searchRealChannels
-                )
-
-                if (isSearchingChannels) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = p.accent, modifier = Modifier.size(24.dp))
-                    }
-                } else if (channelResults.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        channelResults.take(5).forEach { ch ->
-                            val isPicked = selectedChannels.any {
-                                (!ch.browseId.isNullOrBlank() && it.browseId == ch.browseId) ||
-                                    it.name.equals(ch.name, ignoreCase = true)
-                            }
-                            BrutalistBox(
-                                backgroundColor = if (isPicked) p.surfaceElevated else p.surface,
-                                borderColor = if (isPicked) p.accent else p.border.copy(alpha = 0.5f),
-                                shadowOffset = 2.dp,
-                                onClick = { toggleChannel(ch) }
-                            ) {
-                                Row(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.background)
+            .statusBarsPadding()
+    ) {
+        AnimatedContent(
+            targetState = step,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "onboarding_step"
+        ) { s ->
+            if (s == 0) {
+                val showing = (if (query.trim().length >= 2) results else starters.toList())
+                    .distinctBy { it.browseId ?: it.name }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "Skip",
+                                    color = p.muted,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AsyncImage(
-                                        model = ch.thumbnailUrl,
-                                        contentDescription = ch.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .border(2.dp, p.accent, CircleShape)
-                                            .background(YuriColors.PureBlack)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            BrutalistSticker(
-                                                text = "CHANNEL",
-                                                modifier = Modifier.padding(end = 6.dp)
-                                            )
-                                            Text(
-                                                text = ch.name,
-                                                color = p.ink,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Text(
-                                            text = ch.subtitle,
-                                            color = p.muted,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (isPicked) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selected",
-                                            tint = p.accent
-                                        )
-                                    }
-                                }
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { finish() }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
                             }
+                            Text(
+                                "Choose artists you like.",
+                                color = p.ink,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 28.sp,
+                                lineHeight = 34.sp
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            ArtistSearchBar(query, onChange = { query = it })
+                            Spacer(Modifier.height(6.dp))
                         }
                     }
-                }
 
-                if (selectedChannels.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "SAVED CHANNELS (${selectedChannels.size})",
-                        color = p.accent,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        selectedChannels.forEach { ch ->
-                            BrutalistChip(
-                                label = "✓ ${ch.name}",
-                                selected = true,
-                                onClick = { toggleChannel(ch) }
+                    if ((startersLoading && query.isBlank()) || searching) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = p.accent, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    } else if (showing.isEmpty() && query.trim().length >= 2) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                "No artists found for \"${query.trim()}\"",
+                                color = p.muted,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(24.dp)
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "QUICK PICKS (${selectedArtists.size} SELECTED)",
-                    color = p.muted,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    availableArtists.forEach { artist ->
-                        val isSelected = artist in selectedArtists
-                        BrutalistChip(
-                            label = artist,
-                            selected = isSelected,
-                            onClick = {
-                                selectedArtists = if (isSelected) {
-                                    selectedArtists - artist
-                                } else {
-                                    selectedArtists + artist
-                                }
-                            }
+                    items(showing, key = { "a_" + (it.browseId ?: it.name) }) { artist ->
+                        ArtistBubble(
+                            artist = artist,
+                            selected = selected.any { sameArtist(it, artist) },
+                            onClick = { toggle(artist) }
                         )
                     }
-                }
 
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "2. GENRES & VIBES (${selectedGenres.size} SELECTED)",
-                    color = p.accent,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                CustomTagInputRow(
-                    value = customGenreInput,
-                    placeholder = "Type custom genre (e.g. Math Rock, Phonk)...",
-                    actionLabel = "ADD",
-                    isSearch = false,
-                    onValueChange = { customGenreInput = it },
-                    onAction = ::addCustomGenre
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    availableGenres.forEach { genre ->
-                        val isSelected = genre in selectedGenres
-                        BrutalistChip(
-                            label = genre,
-                            selected = isSelected,
-                            onClick = {
-                                selectedGenres = if (isSelected) {
-                                    selectedGenres - genre
-                                } else {
-                                    selectedGenres + genre
-                                }
-                            }
-                        )
+                    // Picked artists that aren't in the current grid (e.g. picked from search)
+                    val extra = selected.filter { a -> showing.none { sameArtist(it, a) } }
+                    if (extra.isNotEmpty() && query.isBlank()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text("Your picks", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp))
+                        }
+                        items(extra, key = { "x_" + (it.browseId ?: it.name) }) { artist ->
+                            ArtistBubble(artist = artist, selected = true, onClick = { toggle(artist) })
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                GenreStep(
+                    selected = genres,
+                    onToggle = { g -> genres = if (g in genres) genres - g else genres + g },
+                    onAdd = { g -> genres = genres + g },
+                    onBack = { step = 0 }
+                )
             }
+        }
 
-            BrutalistBox(
-                modifier = Modifier.fillMaxWidth(),
-                backgroundColor = p.accent,
-                borderColor = YuriColors.PureBlack,
-                shadowColor = p.shadow,
-                shadowOffset = 4.dp,
-                cornerRadius = 8.dp,
-                onClick = {
-                    onFinish(selectedChannels, selectedArtists.toList(), selectedGenres.toList())
-                }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "SAVE & OPEN FOR YOU",
-                        color = p.onAccent,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+        // Bottom action, fading gradient behind it like Spotify
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, p.background.copy(alpha = 0.95f), p.background)
                     )
-                }
+                )
+                .navigationBarsPadding()
+                .padding(top = 28.dp, bottom = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val enabled = if (step == 0) selected.isNotEmpty() else true
+            val label = when {
+                step == 1 -> "Done"
+                selected.isEmpty() -> "Pick at least 1 artist"
+                else -> "Next  •  ${selected.size} selected"
+            }
+            Text(
+                text = label,
+                color = if (enabled) p.onAccent else p.muted,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (enabled) p.accent else p.surfaceElevated)
+                    .clickable(enabled = enabled) { if (step == 0) step = 1 else finish() }
+                    .padding(horizontal = 32.dp, vertical = 14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistSearchBar(value: String, onChange: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Search, null, tint = Color(0xFF121212), modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text("Search artists", color = Color(0xFF6A6A6A), fontSize = 15.sp)
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Color(0xFF121212), fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                cursorBrush = SolidColor(Color(0xFF121212)),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {}),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (value.isNotEmpty()) {
+            IconButton(onClick = { onChange("") }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Close, "Clear", tint = Color(0xFF121212), modifier = Modifier.size(20.dp))
             }
         }
     }
 }
 
 @Composable
-private fun CustomTagInputRow(
-    value: String,
-    placeholder: String,
-    actionLabel: String,
-    isSearch: Boolean,
-    onValueChange: (String) -> Unit,
-    onAction: () -> Unit
-) {
+private fun ArtistBubble(artist: YuriArtist, selected: Boolean, onClick: () -> Unit) {
     val p = LocalYuriPalette.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    val scale by animateFloatAsState(if (selected) 0.92f else 1f, label = "bubble")
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(p.surface)
-                .border(1.8.dp, p.border, RoundedCornerShape(6.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
         ) {
-            if (value.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    color = p.muted,
-                    fontSize = 12.sp
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(p.surfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(artist.name.take(1).uppercase(), color = p.muted, fontWeight = FontWeight.Bold, fontSize = 28.sp)
+                AsyncImage(
+                    model = artist.thumbnailUrl,
+                    contentDescription = artist.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
+                if (selected) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(p.accent)
+                        .border(2.dp, p.background, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Check, "Selected", tint = p.onAccent, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = artist.name,
+            color = p.ink,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun GenreStep(
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+    onAdd: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val p = LocalYuriPalette.current
+    val all = remember(selected) {
+        (OnboardingCatalog.starterGenres + ExtraGenres + selected).distinct()
+    }
+    var custom by remember { mutableStateOf("") }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = p.ink)
+                }
+                Text(
+                    "What do you like to listen to?",
                     color = p.ink,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                ),
-                cursorBrush = SolidColor(p.accent),
-                keyboardOptions = KeyboardOptions(
-                    imeAction = if (isSearch) ImeAction.Search else ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(
-                    onSearch = { onAction() },
-                    onDone = { onAction() }
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
+                    fontSize = 28.sp,
+                    lineHeight = 34.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("Pick a few, it helps your Home feed.", color = p.muted, fontSize = 14.sp)
+                Spacer(Modifier.height(14.dp))
+            }
         }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(p.accent)
-                .border(1.8.dp, YuriColors.PureBlack, RoundedCornerShape(6.dp))
-                .clickable { onAction() }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (isSearch) Icons.Default.Search else Icons.Default.Add,
-                    contentDescription = actionLabel,
-                    tint = p.onAccent,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = actionLabel,
-                    color = p.onAccent,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
+        items(all, key = { it }) { genre ->
+            val isOn = genre in selected
+            val color = Color(GenreColors[(genre.hashCode() and 0x7fffffff) % GenreColors.size])
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(color)
+                    .then(if (isOn) Modifier.border(3.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
+                    .clickable { onToggle(genre) }
+                    .padding(12.dp)
+            ) {
+                Text(genre, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.align(Alignment.TopStart))
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(if (isOn) Color.White else Color.Black.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (isOn) Icons.Default.Check else Icons.Default.Add,
+                        null,
+                        tint = if (isOn) color else Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(p.surface)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    if (custom.isEmpty()) Text("Add another genre…", color = p.muted, fontSize = 14.sp)
+                    BasicTextField(
+                        value = custom,
+                        onValueChange = { custom = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
+                        cursorBrush = SolidColor(p.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            custom.trim().takeIf { it.isNotEmpty() }?.let(onAdd); custom = ""
+                        }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                IconButton(onClick = { custom.trim().takeIf { it.isNotEmpty() }?.let(onAdd); custom = "" }) {
+                    Icon(Icons.Default.Add, "Add genre", tint = p.accent)
+                }
             }
         }
     }

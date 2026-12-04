@@ -304,6 +304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var errorRetryTrackId: String? = null
     private var sleepJob: Job? = null
     private var suggestionJob: Job? = null
+    private var searchJob: Job? = null
 
     init {
         connectMediaService()
@@ -612,20 +613,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val plRes = YouTubeMusicClient.search(mood.query, SearchFilter.PLAYLISTS)
             _homeShelves.value = listOfNotNull(
                 if (songRes.tracks.isNotEmpty()) HomeShelf(
-                    title = "${mood.label} // TRACKS",
-                    subtitle = "Curated YT Music Mix",
+                    title = "${mood.label} songs",
+                    subtitle = "Picked for you",
                     badge = mood.tag,
                     items = songRes.tracks
                 ) else null,
                 if (videoRes.tracks.isNotEmpty()) HomeShelf(
-                    title = "${mood.label} // MUSIC VIDEOS",
-                    subtitle = "Watch & Listen",
+                    title = "${mood.label} music videos",
+                    subtitle = "Watch and listen",
                     badge = "MV",
                     items = videoRes.tracks
                 ) else null,
                 if (plRes.playlists.isNotEmpty()) HomeShelf(
-                    title = "${mood.label} // PLAYLISTS",
-                    subtitle = "YT Music Collections",
+                    title = "${mood.label} playlists",
+                    subtitle = "Playlists and albums",
                     badge = "LIST",
                     playlists = plRes.playlists
                 ) else null
@@ -639,6 +640,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = q
         suggestionJob?.cancel()
         if (q.isBlank()) {
+            searchJob?.cancel()
+            _isSearching.value = false
             _searchResults.value = SearchResults()
             _searchSuggestions.value = emptyList()
             return
@@ -647,12 +650,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(250)
             _searchSuggestions.value = YouTubeMusicClient.getSearchSuggestions(q)
         }
+        // Spotify-style: results update while typing (debounced); history is only
+        // saved when the user actually opens or plays something.
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(450)
+            runSearch(q.trim())
+        }
+    }
+
+    private suspend fun runSearch(clean: String) {
+        if (clean.isBlank()) return
+        _isSearching.value = true
+        try {
+            val res = YouTubeMusicClient.search(clean, _searchFilter.value)
+            // Ignore stale answers if the text changed meanwhile
+            if (_searchQuery.value.trim() == clean) _searchResults.value = res
+        } finally {
+            if (_searchQuery.value.trim() == clean) _isSearching.value = false
+        }
+    }
+
+    /** Save the current query to Recent searches (called when a result is used). */
+    fun rememberSearchQuery() {
+        val q = _searchQuery.value.trim()
+        if (q.isNotBlank()) _searchHistory.value = store.addSearchQuery(q)
     }
 
     fun setSearchFilter(filter: SearchFilter) {
         _searchFilter.value = filter
-        if (_searchQuery.value.isNotBlank()) {
-            performSearch(_searchQuery.value)
+        val q = _searchQuery.value.trim()
+        if (q.isNotBlank()) {
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch { runSearch(q) }
         }
     }
 
@@ -663,11 +693,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchSuggestions.value = emptyList()
         _searchHistory.value = store.addSearchQuery(clean)
 
-        viewModelScope.launch {
-            _isSearching.value = true
-            _searchResults.value = YouTubeMusicClient.search(clean, _searchFilter.value)
-            _isSearching.value = false
-        }
+        suggestionJob?.cancel()
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch { runSearch(clean) }
     }
 
     // --- Playlists & Library ---

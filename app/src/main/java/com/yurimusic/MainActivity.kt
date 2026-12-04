@@ -602,13 +602,20 @@ private fun YuriMusicRoot(
                             onQueryChange = vm::updateSearchQuery,
                             onSearch = { vm.performSearch(it) },
                             onSelectFilter = vm::setSearchFilter,
-                            onPlayTrack = { track -> vm.playTrack(track) },
+                            onPlayTrack = { track ->
+                                vm.rememberSearchQuery()
+                                vm.playTrack(track)
+                            },
                             onOpenPlaylist = { pl ->
+                                vm.rememberSearchQuery()
                                 libraryCollection = null
                                 vm.openPlaylist(pl)
                                 activeTab = MainTab.PLAYLIST
                             },
-                            onOpenArtist = { art -> vm.openArtistProfile(art.name, art.browseId) },
+                            onOpenArtist = { art ->
+                                vm.rememberSearchQuery()
+                                vm.openArtistProfile(art.name, art.browseId)
+                            },
                             onToggleLike = vm::toggleLike,
                             onTrackOptions = { optionsTrack = it },
                             isPlaying = isPlaying,

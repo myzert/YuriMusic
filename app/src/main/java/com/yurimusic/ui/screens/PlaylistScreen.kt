@@ -142,11 +142,9 @@ fun PlaylistScreen(
     val p = LocalYuriPalette.current
     var activeTab by remember { mutableStateOf(LibraryTab.ALL) }
     var showCreateDialog by remember { mutableStateOf(false) }
-    var newPlaylistName by remember { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
-    var importUrl by remember { mutableStateOf("") }
-    var importFeedback by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<YuriPlaylist?>(null) }
+    var showChooser by remember { mutableStateOf(false) }
 
     // Liked Songs / Recently played open as live "virtual" playlists
     val collection: YuriPlaylist? = when (openCollection) {
@@ -224,13 +222,7 @@ fun PlaylistScreen(
                 fontSize = 24.sp,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = {
-                importFeedback = null
-                showImportDialog = true
-            }) {
-                Icon(Icons.Default.Link, contentDescription = "Import playlist link", tint = p.ink)
-            }
-            IconButton(onClick = { showCreateDialog = true }) {
+            IconButton(onClick = { showChooser = true }) {
                 Icon(Icons.Default.Add, contentDescription = "New playlist", tint = p.ink, modifier = Modifier.size(28.dp))
             }
             IconButton(onClick = onOpenSettings) {
@@ -330,6 +322,23 @@ fun PlaylistScreen(
                             onClick = { showCreateDialog = true }
                         )
                     }
+                    item(key = "import_row") {
+                        LibraryRow(
+                            title = "Import playlist",
+                            subtitle = "From Spotify, YouTube or Deezer",
+                            art = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(p.surfaceElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Link, null, tint = p.ink, modifier = Modifier.size(26.dp))
+                                }
+                            },
+                            onClick = { showImportDialog = true }
+                        )
+                    }
                 }
 
                 LibraryTab.LIKED -> {
@@ -389,127 +398,30 @@ fun PlaylistScreen(
         )
     }
 
+    if (showChooser) {
+        CreateChooserSheet(
+            onDismiss = { showChooser = false },
+            onCreate = { showCreateDialog = true },
+            onImport = { showImportDialog = true }
+        )
+    }
+
     if (showCreateDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            containerColor = p.surface,
-            title = {
-                Text(
-                    text = "New playlist",
-                    color = p.accent,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("e.g. CD Shop Favorites", color = p.muted) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = p.accent,
-                        unfocusedBorderColor = p.border.copy(alpha = 0.4f),
-                        focusedTextColor = p.ink,
-                        unfocusedTextColor = p.ink
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newPlaylistName.isNotBlank()) {
-                        onCreatePlaylist(newPlaylistName)
-                        newPlaylistName = ""
-                        showCreateDialog = false
-                    }
-                }) {
-                    Text("Create", color = p.accent, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Cancel", color = p.muted)
-                }
+        CreatePlaylistScreen(
+            suggestedName = "My playlist #${localPlaylists.size + 1}",
+            onDismiss = { showCreateDialog = false },
+            onCreate = { name ->
+                onCreatePlaylist(name)
+                showCreateDialog = false
             }
         )
     }
 
     if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isImportingPlaylist) showImportDialog = false },
-            containerColor = p.surface,
-            title = {
-                Text(
-                    text = "Import playlist link",
-                    color = p.accent,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste a playlist link from YouTube, YT Music, Spotify, or Deezer (supports up to 8,000 tracks):",
-                        color = p.ink,
-                        fontSize = 12.sp
-                    )
-                    OutlinedTextField(
-                        value = importUrl,
-                        onValueChange = { importUrl = it },
-                        placeholder = {
-                            Text("https://open.spotify.com/playlist/...", color = p.muted, fontSize = 12.sp)
-                        },
-                        singleLine = true,
-                        enabled = !isImportingPlaylist,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = p.accent,
-                            unfocusedBorderColor = p.border.copy(alpha = 0.4f),
-                            focusedTextColor = p.ink,
-                            unfocusedTextColor = p.ink
-                        )
-                    )
-                    if (isImportingPlaylist) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                color = p.accent,
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Matching tracks on YT Music...",
-                                color = p.accent,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    importFeedback?.let { msg ->
-                        Text(text = msg, color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !isImportingPlaylist && importUrl.isNotBlank(),
-                    onClick = {
-                        onImportPlaylistUrl(importUrl) { ok, msg ->
-                            importFeedback = msg
-                            if (ok) {
-                                importUrl = ""
-                                showImportDialog = false
-                            }
-                        }
-                    }
-                ) {
-                    Text("Import", color = p.accent, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isImportingPlaylist,
-                    onClick = { showImportDialog = false }
-                ) {
-                    Text("Cancel", color = p.muted)
-                }
-            }
+        ImportPlaylistScreen(
+            isImporting = isImportingPlaylist,
+            onDismiss = { showImportDialog = false },
+            onImport = onImportPlaylistUrl
         )
     }
 }

@@ -19,3 +19,27 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# ---------------------------------------------------------------------------
+# NewPipeExtractor + Mozilla Rhino (JavaScript engine used to decipher streams)
+# Rhino references desktop-only Java APIs (java.beans, javax.script) that do not
+# exist on Android; they are never called at runtime, so silence R8 about them.
+# ---------------------------------------------------------------------------
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+-dontwarn org.mozilla.javascript.tools.**
+
+# Rhino and the extractor use reflection; keep them intact so stream
+# deciphering still works in release builds.
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.ietf.jgss.** { *; }
+
+# OkHttp optional TLS providers
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Keep line numbers for readable crash reports
+-keepattributes SourceFile,LineNumberTable

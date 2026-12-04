@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +81,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -114,9 +126,9 @@ import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.ui.theme.YuriColors
 
 private enum class PlayerPanelTab(val label: String) {
-    NONE("PLAYER"),
-    QUEUE("UP NEXT"),
-    LYRICS("LYRICS")
+    NONE("Player"),
+    QUEUE("Up next"),
+    LYRICS("Lyrics")
 }
 
 private enum class PlayerPopupType {
@@ -124,8 +136,8 @@ private enum class PlayerPopupType {
 }
 
 private enum class LyricsViewType(val label: String) {
-    PER_MINUTE("PER MINUTE"),
-    KARAOKE("KARAOKE")
+    PER_MINUTE("Lines"),
+    KARAOKE("Karaoke")
 }
 
 @OptIn(UnstableApi::class)
@@ -180,8 +192,17 @@ fun FullPlayerSheet(
     onClearAbLoop: () -> Unit,
     onSetSleepTimer: (Int?, Boolean) -> Unit,
     onToggleLike: () -> Unit,
-    onAddToPlaylist: () -> Unit
+    onAddToPlaylist: () -> Unit,
+    artworkBackground: Boolean = true,
+    keepScreenOn: Boolean = false,
+    onOpenDevices: () -> Unit = {},
+    outputName: String = ""
 ) {
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(keepScreenOn) {
+        hostView.keepScreenOn = keepScreenOn
+        onDispose { hostView.keepScreenOn = false }
+    }
     var activePanel by remember { mutableStateOf(PlayerPanelTab.NONE) }
     var showTopMenu by remember { mutableStateOf(false) }
     var activePopup by remember { mutableStateOf(PlayerPopupType.NONE) }
@@ -236,116 +257,146 @@ fun FullPlayerSheet(
         return
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        GreenYuriMangaBackground()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.background)
+    ) {
+        // Spotify-style backdrop: a colour picked from the cover art, fading into the page
+        val artColor = com.yurimusic.ui.components.rememberArtworkColor(
+            url = if (artworkBackground) track.highResThumbnail else "",
+            fallback = p.surfaceElevated,
+            isLight = p.isLight
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to artColor,
+                        0.62f to artColor.copy(alpha = 0.35f).compositeOver(p.background),
+                        1f to p.background
+                    )
+                )
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            // Top Bar: Collapse + MUSIC/VIDEO Switcher + Top-Right Popup Menu (Quality / Mixer / Modes)
+            // ---------- Top bar ----------
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onCollapse) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = "Minimize",
-                        tint = p.accent,
+                        tint = p.ink,
                         modifier = Modifier.size(30.dp)
                     )
                 }
 
-                // MUSIC | VIDEO Switcher (shown only when track has a Music Video)
-                if (hasVideoAvailable) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(2.dp, p.accent, RoundedCornerShape(6.dp))
-                            .background(YuriColors.PureBlack)
-                    ) {
-                        listOf(PlayerMode.AUDIO to "MUSIC", PlayerMode.VIDEO to "VIDEO").forEach { (mode, label) ->
-                            val selected = playerMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .background(if (selected) p.accent else YuriColors.PureBlack)
-                                    .clickable { if (!selected) onToggleMode() }
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) p.onAccent else Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp
-                                )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (hasVideoAvailable) {
+                        // Song | Video segmented pill
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.ink.copy(alpha = 0.10f))
+                                .padding(3.dp)
+                        ) {
+                            listOf(PlayerMode.AUDIO to "Song", PlayerMode.VIDEO to "Video").forEach { (mode, label) ->
+                                val selected = playerMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (selected) p.ink.copy(alpha = 0.18f) else Color.Transparent)
+                                        .clickable { if (!selected) onToggleMode() }
+                                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) p.ink else p.muted,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (isBuffering) "LOADING" else "PLAYING FROM QUEUE",
+                                color = p.muted,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = queue.getOrNull(currentIndex + 1)?.let { "Next: ${it.title}" } ?: track.artist,
+                                color = p.ink,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                } else {
-                    BrutalistSticker(text = if (isBuffering) "LOADING..." else "NOW PLAYING")
                 }
 
-                // Top-right popup menu for Resolution/Quality, Mixer (EQ), & Modes (Speed/Timer)
                 Box {
                     IconButton(onClick = { showTopMenu = true }) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Quality, Mixer & Modes",
+                            contentDescription = "More",
                             tint = p.ink
                         )
                     }
                     DropdownMenu(
                         expanded = showTopMenu,
                         onDismissRequest = { showTopMenu = false },
-                        modifier = Modifier
-                            .background(p.surface)
-                            .border(1.5.dp, p.border)
+                        modifier = Modifier.background(p.surfaceElevated)
                     ) {
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "Quality & Modes (${audioQuality.label.substringBefore(" ")})",
-                                    color = p.ink,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.Tune, null, tint = p.accent)
-                            },
+                            text = { Text("Add to playlist", color = p.ink) },
+                            leadingIcon = { Icon(Icons.Default.PlaylistAdd, null, tint = p.muted) },
+                            onClick = {
+                                showTopMenu = false
+                                onAddToPlaylist()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Go to artist", color = p.ink) },
+                            leadingIcon = { Icon(Icons.Default.Person, null, tint = p.muted) },
+                            onClick = {
+                                showTopMenu = false
+                                onOpenArtist(track.artist)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Quality & modes (${audioQuality.label.substringBefore(" ")})", color = p.ink) },
+                            leadingIcon = { Icon(Icons.Default.Tune, null, tint = p.muted) },
                             onClick = {
                                 showTopMenu = false
                                 activePopup = PlayerPopupType.MODES_QUALITY
                             }
                         )
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "Mixer & EQ (${eqPreset.label})",
-                                    color = p.ink,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.GraphicEq, null, tint = p.accent)
-                            },
+                            text = { Text("Equalizer (${eqPreset.label})", color = p.ink) },
+                            leadingIcon = { Icon(Icons.Default.GraphicEq, null, tint = p.muted) },
                             onClick = {
                                 showTopMenu = false
                                 activePopup = PlayerPopupType.MIXER
                             }
                         )
                         DropdownMenuItem(
-                            text = {
-                                Text("Share to WhatsApp / Apps", color = p.ink, fontWeight = FontWeight.Bold)
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.Share, null, tint = p.accent)
-                            },
+                            text = { Text("Share", color = p.ink) },
+                            leadingIcon = { Icon(Icons.Default.Share, null, tint = p.muted) },
                             onClick = {
                                 showTopMenu = false
                                 shareCurrentTrack()
@@ -355,104 +406,84 @@ fun FullPlayerSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
             if (activePanel == PlayerPanelTab.NONE) {
-                // Center Artwork / Video / 3D Disc
+                // ---------- Artwork / video ----------
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (playerMode == PlayerMode.VIDEO && exoPlayer != null) {
-                        BrutalistBox(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 9f),
-                            backgroundColor = YuriColors.PureBlack,
-                            borderColor = p.accent,
-                            shadowColor = p.shadow,
-                            shadowOffset = 5.dp
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black)
                         ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        PlayerView(ctx).apply {
-                                            player = exoPlayer
-                                            useController = false
-                                        }
-                                    },
-                                    update = { view ->
-                                        if (view.player !== exoPlayer) {
-                                            view.player = exoPlayer
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        player = exoPlayer
+                                        useController = false
+                                    }
+                                },
+                                update = { view ->
+                                    if (view.player !== exoPlayer) view.player = exoPlayer
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            IconButton(
+                                onClick = { isVideoFullscreen = true },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                                    .size(34.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Fullscreen,
+                                    contentDescription = "Fullscreen video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                IconButton(
-                                    onClick = { isVideoFullscreen = true },
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(8.dp)
-                                        .size(34.dp)
-                                        .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-                                        .border(1.5.dp, p.accent, RoundedCornerShape(6.dp))
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Fullscreen,
-                                        contentDescription = "Fullscreen Video",
-                                        tint = p.accent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
                             }
                         }
                     } else if (useStaticCover) {
-                        BrutalistBox(
+                        val coverScale by animateFloatAsState(
+                            targetValue = if (isPlaying) 1f else 0.88f,
+                            animationSpec = tween(350),
+                            label = "cover_scale"
+                        )
+                        AsyncImage(
+                            model = track.highResThumbnail,
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxWidth(0.82f)
-                                .aspectRatio(1f),
-                            backgroundColor = YuriColors.PureBlack,
-                            borderColor = p.border,
-                            shadowColor = p.shadow,
-                            borderWidth = 3.dp,
-                            shadowOffset = 6.dp,
-                            cornerRadius = 10.dp
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                AsyncImage(
-                                    model = track.highResThumbnail,
-                                    contentDescription = track.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(8.dp)
-                                        .background(YuriColors.PureBlack.copy(alpha = 0.85f))
-                                        .border(1.5.dp, p.accent)
-                                        .padding(6.dp)
-                                ) {
-                                    BrutalistVisualizerBars(isPlaying = isPlaying)
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .graphicsLayer {
+                                    scaleX = coverScale
+                                    scaleY = coverScale
                                 }
-                            }
-                        }
+                                .shadow(24.dp, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.surfaceElevated)
+                        )
                     } else {
                         SpinningVinyl3D(
                             artworkUrl = track.highResThumbnail,
                             isPlaying = isPlaying,
                             modifier = Modifier
-                                .fillMaxWidth(0.84f)
+                                .fillMaxWidth(0.92f)
                                 .aspectRatio(1f)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Title + Artist + Like + Add + Share
+                // ---------- Title / artist / like ----------
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -461,152 +492,132 @@ fun FullPlayerSheet(
                         Text(
                             text = track.title,
                             color = p.ink,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "${track.artist}  ›",
-                            color = p.accent,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            text = track.artist,
+                            color = p.muted,
+                            fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clickable { onOpenArtist(track.artist) }
                         )
                     }
-                    IconButton(onClick = onToggleLike, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onToggleLike, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Like",
+                            contentDescription = if (isLiked) "Unlike" else "Like",
                             tint = if (isLiked) p.accent else p.ink,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.PlaylistAdd,
-                            contentDescription = "Add to Playlist",
-                            tint = p.ink,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    IconButton(onClick = ::shareCurrentTrack, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share",
-                            tint = p.ink,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Seekbar
+                // ---------- Seek bar (seeks on release, not on every drag step) ----------
                 val safeDuration = durationMs.coerceAtLeast(1L)
-                val progress = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                var dragFraction by remember { mutableStateOf<Float?>(null) }
+                val progress = dragFraction
+                    ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
                 Slider(
                     value = progress,
-                    onValueChange = { frac -> onSeek((frac * safeDuration).toLong()) },
+                    onValueChange = { dragFraction = it },
+                    onValueChangeFinished = {
+                        dragFraction?.let { onSeek((it * safeDuration).toLong()) }
+                        dragFraction = null
+                    },
                     colors = SliderDefaults.colors(
-                        thumbColor = p.accent,
-                        activeTrackColor = p.accent,
-                        inactiveTrackColor = p.border.copy(alpha = 0.25f)
-                    )
+                        thumbColor = p.ink,
+                        activeTrackColor = p.ink,
+                        inactiveTrackColor = p.ink.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier.height(24.dp)
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = formatMs(positionMs),
+                        text = formatMs(dragFraction?.let { (it * safeDuration).toLong() } ?: positionMs),
                         color = p.muted,
-                        fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp
                     )
-                    Text(
-                        text = formatMs(durationMs),
-                        color = p.muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp
-                    )
+                    Text(text = formatMs(durationMs), color = p.muted, fontSize = 11.sp)
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Transport Controls
+                // ---------- Transport ----------
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onToggleShuffle) {
-                        Icon(
-                            imageVector = Icons.Default.Shuffle,
-                            contentDescription = "Shuffle",
-                            tint = if (isShuffle) p.accent else p.muted
-                        )
-                    }
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(44.dp)) {
+                    ToggleIcon(
+                        icon = Icons.Default.Shuffle,
+                        description = "Shuffle",
+                        active = isShuffle,
+                        onClick = onToggleShuffle
+                    )
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) {
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
                             contentDescription = "Previous",
                             tint = p.ink,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(38.dp)
                         )
                     }
-                    BrutalistBox(
-                        modifier = Modifier.size(66.dp),
-                        backgroundColor = p.accent,
-                        borderColor = YuriColors.PureBlack,
-                        shadowColor = p.shadow,
-                        shadowOffset = 4.dp,
-                        cornerRadius = 12.dp,
-                        onClick = onTogglePlayPause
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(p.accent)
+                            .clickable { onTogglePlayPause() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (isBuffering) {
-                                CircularProgressIndicator(
-                                    color = p.onAccent,
-                                    modifier = Modifier.size(28.dp),
-                                    strokeWidth = 3.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = "Play/Pause",
-                                    tint = p.onAccent,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = p.onAccent,
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 3.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = p.onAccent,
+                                modifier = Modifier.size(38.dp)
+                            )
                         }
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next",
                             tint = p.ink,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(38.dp)
                         )
                     }
-                    IconButton(onClick = onCycleRepeat) {
-                        Icon(
-                            imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            contentDescription = "Repeat",
-                            tint = if (repeatMode != RepeatMode.OFF) p.accent else p.muted
-                        )
-                    }
+                    ToggleIcon(
+                        icon = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        description = "Repeat",
+                        active = repeatMode != RepeatMode.OFF,
+                        onClick = onCycleRepeat
+                    )
                 }
-
-                // Generous breathing room above bottom UP NEXT / LYRICS dock
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             } else {
-                // Sub-panel content (UP NEXT or LYRICS)
-                Box(modifier = Modifier.weight(1f)) {
+                // ---------- Queue / lyrics panel ----------
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 8.dp)
+                ) {
                     when (activePanel) {
                         PlayerPanelTab.QUEUE -> QueuePanel(
                             queue = queue,
@@ -621,57 +632,124 @@ fun FullPlayerSheet(
                             plainLyrics = lyricsText,
                             positionMs = positionMs,
                             isLoading = isLyricsLoading,
-                            onSeek = onSeek
+                            onSeek = onSeek,
+                            bgColor = artColor
                         )
                         PlayerPanelTab.NONE -> Unit
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                // Compact now-playing controls (Spotify keeps these under lyrics/queue)
+                val miniProgress = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(
+                        model = track.highResThumbnail,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { activePanel = PlayerPanelTab.NONE }
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = onPrevious) {
+                        Icon(Icons.Default.SkipPrevious, "Previous", tint = p.ink, modifier = Modifier.size(26.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(p.accent)
+                            .clickable { onTogglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = p.onAccent,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(Icons.Default.SkipNext, "Next", tint = p.ink, modifier = Modifier.size(26.dp))
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { miniProgress },
+                    color = p.ink,
+                    trackColor = p.ink.copy(alpha = 0.18f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                )
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
-            // Clean Bottom Dock: UP NEXT | LYRICS (with crisp icons)
+            // ---------- Bottom row: Lyrics · Share · Queue ----------
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(2.dp, p.border, RoundedCornerShape(10.dp))
-                    .background(p.surface)
-                    .padding(5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(
-                    PlayerPanelTab.QUEUE to Icons.Default.QueueMusic,
-                    PlayerPanelTab.LYRICS to Icons.Default.Lyrics
-                ).forEach { (tab, icon) ->
-                    val selected = activePanel == tab
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) p.accent else p.surface)
-                            .clickable {
-                                activePanel = if (selected) PlayerPanelTab.NONE else tab
-                            }
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) p.onAccent else p.ink,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                PanelToggle(
+                    icon = Icons.Default.Lyrics,
+                    label = "Lyrics",
+                    selected = activePanel == PlayerPanelTab.LYRICS,
+                    onClick = {
+                        activePanel = if (activePanel == PlayerPanelTab.LYRICS) PlayerPanelTab.NONE
+                        else PlayerPanelTab.LYRICS
+                    }
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                // Spotify "Connect": pick Bluetooth / speaker / earbuds output
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onOpenDevices() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val external = outputName.isNotBlank() && outputName != "This phone"
+                    Icon(
+                        imageVector = Icons.Default.Speaker,
+                        contentDescription = "Connect to a device",
+                        tint = if (external) p.accent else p.muted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    if (external) {
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = tab.label,
-                            color = if (selected) p.onAccent else p.ink,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 12.sp
+                            text = outputName,
+                            color = p.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 110.dp)
                         )
                     }
                 }
+                Spacer(modifier = Modifier.weight(1f))
+                PanelToggle(
+                    icon = Icons.Default.QueueMusic,
+                    label = "Up next",
+                    selected = activePanel == PlayerPanelTab.QUEUE,
+                    onClick = {
+                        activePanel = if (activePanel == PlayerPanelTab.QUEUE) PlayerPanelTab.NONE
+                        else PlayerPanelTab.QUEUE
+                    }
+                )
             }
         }
     }
@@ -683,10 +761,9 @@ fun FullPlayerSheet(
             containerColor = p.surface,
             title = {
                 Text(
-                    "MIXER // EQ & BASS",
-                    color = p.accent,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black
+                    "Equalizer",
+                    color = p.ink,
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -694,7 +771,7 @@ fun FullPlayerSheet(
             },
             confirmButton = {
                 TextButton(onClick = { activePopup = PlayerPopupType.NONE }) {
-                    Text("DONE", color = p.accent, fontWeight = FontWeight.Black)
+                    Text("Done", color = p.accent, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -706,10 +783,9 @@ fun FullPlayerSheet(
             containerColor = p.surface,
             title = {
                 Text(
-                    "QUALITY & MODES",
-                    color = p.accent,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black
+                    "Quality & modes",
+                    color = p.ink,
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -737,7 +813,7 @@ fun FullPlayerSheet(
             },
             confirmButton = {
                 TextButton(onClick = { activePopup = PlayerPopupType.NONE }) {
-                    Text("DONE", color = p.accent, fontWeight = FontWeight.Black)
+                    Text("Done", color = p.accent, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -754,103 +830,110 @@ private fun QueuePanel(
     onRemoveIndex: (Int) -> Unit
 ) {
     val p = LocalYuriPalette.current
-    Column(modifier = Modifier.fillMaxSize()) {
-        BrutalistBox(
-            backgroundColor = p.surface,
-            borderColor = p.border
-        ) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        queue.getOrNull(currentIndex)?.let { now ->
+            item(key = "q_now_title") { QueueHeader("Now playing") }
+            item(key = "q_now") {
+                QueueRow(track = now, isCurrent = true, onClick = { onSelectIndex(currentIndex) }, onRemove = null)
+            }
+        }
+        item(key = "q_next_title") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(top = 14.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "YT MUSIC AUTOPLAY RADIO",
-                        color = p.accent,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = "Follows official YT Music Next Song algorithm",
-                        color = p.muted,
-                        fontSize = 11.sp
-                    )
-                }
+                Text("Next up", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("Autoplay", color = p.muted, fontSize = 12.sp)
+                Spacer(modifier = Modifier.width(6.dp))
                 Switch(
                     checked = isAutoplay,
                     onCheckedChange = { onToggleAutoplay() },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = p.onAccent,
-                        checkedTrackColor = p.accent
+                        checkedTrackColor = p.accent,
+                        uncheckedThumbColor = p.muted,
+                        uncheckedTrackColor = p.surfaceElevated,
+                        uncheckedBorderColor = Color.Transparent
                     )
                 )
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        val upcoming = queue.withIndex().filter { it.index > currentIndex }
+        if (upcoming.isEmpty()) {
+            item(key = "q_empty") {
+                Text(
+                    text = if (isAutoplay) "Similar songs will be added automatically." else "Your queue is empty.",
+                    color = p.muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+        }
+        items(upcoming.size, key = { i -> "q_${upcoming[i].index}_${upcoming[i].value.id}" }) { i ->
+            val (index, item) = upcoming[i]
+            QueueRow(
+                track = item,
+                isCurrent = false,
+                onClick = { onSelectIndex(index) },
+                onRemove = { onRemoveIndex(index) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueHeader(text: String) {
+    val p = LocalYuriPalette.current
+    Text(text, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 4.dp))
+}
+
+@Composable
+private fun QueueRow(
+    track: YuriTrack,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)?
+) {
+    val p = LocalYuriPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(p.surfaceElevated)
         ) {
-            itemsIndexed(queue, key = { idx, t -> "q_${idx}_${t.id}" }) { index, item ->
-                val isCurrent = index == currentIndex
-                BrutalistBox(
-                    backgroundColor = if (isCurrent) p.surfaceElevated else p.surface,
-                    borderColor = if (isCurrent) p.accent else p.border.copy(alpha = 0.4f),
-                    shadowOffset = 2.dp,
-                    onClick = { onSelectIndex(index) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = String.format("%02d", index + 1),
-                            color = if (isCurrent) p.accent else p.muted,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 12.sp
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                color = if (isCurrent && !p.isLight) p.accent else p.ink,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = item.artist,
-                                color = p.muted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!isCurrent) {
-                            IconButton(
-                                onClick = { onRemoveIndex(index) },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove",
-                                    tint = p.muted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else {
-                            BrutalistSticker(text = "NOW")
-                        }
-                    }
-                }
+            AsyncImage(
+                model = track.highResThumbnail,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isCurrent) com.yurimusic.ui.components.NowPlayingOverlay(Modifier.matchParentSize())
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                color = if (isCurrent) p.accent else p.ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(track.artist, color = p.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Default.Close, contentDescription = "Remove from queue", tint = p.muted, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -863,7 +946,8 @@ private fun LyricsPanel(
     plainLyrics: String?,
     positionMs: Long,
     isLoading: Boolean,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    bgColor: Color = Color(0xFF3A3A3A)
 ) {
     val p = LocalYuriPalette.current
     val listState = rememberLazyListState()
@@ -903,284 +987,232 @@ private fun LyricsPanel(
         else syncedLyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
     }
 
+    // Keep the active line in the upper third, like Spotify
     LaunchedEffect(activeIdx, viewType) {
         if (viewType == LyricsViewType.PER_MINUTE && activeIdx >= 0 && syncedLyrics.isNotEmpty()) {
-            listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+            val viewport = listState.layoutInfo.viewportSize.height
+            listState.animateScrollToItem(activeIdx, scrollOffset = -(viewport / 3))
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Lyrics Header: 2 Lyrics Types (PER MINUTE | KARAOKE) + Translate Icon Menu (in-place!)
+    // Lyrics card: cover colour, white text (Spotify). On light theme use a soft tint + dark ink.
+    val cardColor = if (p.isLight) bgColor else bgColor.copy(alpha = 1f)
+    val activeColor = if (p.isLight) Color(0xFF111111) else Color.White
+    val sungColor = activeColor.copy(alpha = 0.72f)
+    val upcomingColor = if (p.isLight) Color(0xFF111111).copy(alpha = 0.38f) else Color.Black.copy(alpha = 0.55f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(cardColor)
+    ) {
+        // ---------- Header: title + mode + translate ----------
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LyricsViewType.entries.forEach { type ->
-                    val sel = viewType == type
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (sel) p.accent else p.surface)
-                            .border(1.5.dp, p.border, RoundedCornerShape(6.dp))
-                            .clickable { viewType = type }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
+            Text(
+                text = "Lyrics",
+                color = activeColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                modifier = Modifier.weight(1f)
+            )
+            if (syncedLyrics.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.18f))
+                        .padding(2.dp)
+                ) {
+                    LyricsViewType.entries.forEach { type ->
+                        val sel = viewType == type
                         Text(
                             text = type.label,
-                            color = if (sel) p.onAccent else p.ink,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 10.sp
+                            color = if (sel) activeColor else activeColor.copy(alpha = 0.6f),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (sel) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable { viewType = type }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
             }
-
-            // In-place Translate / Romaji Menu Button with Translate Icon
             Box {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (displayMode != LyricsDisplayMode.ORIGINAL) p.accent else p.surface)
-                        .border(1.5.dp, p.border, RoundedCornerShape(6.dp))
-                        .clickable { showTranslateMenu = !showTranslateMenu }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                IconButton(onClick = { showTranslateMenu = true }) {
                     Icon(
                         imageVector = Icons.Default.Translate,
-                        contentDescription = "Translate & Romaji",
-                        tint = if (displayMode != LyricsDisplayMode.ORIGINAL) p.onAccent else p.accent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (displayMode == LyricsDisplayMode.TRANSLATE) targetLang.code.uppercase() else displayMode.label,
-                        color = if (displayMode != LyricsDisplayMode.ORIGINAL) p.onAccent else p.ink,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 10.sp
+                        contentDescription = "Translate & romaji",
+                        tint = if (displayMode != LyricsDisplayMode.ORIGINAL) activeColor else activeColor.copy(alpha = 0.6f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-            }
-        }
-
-        if (showTranslateMenu) {
-            BrutalistBox(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                backgroundColor = p.surfaceElevated,
-                borderColor = p.accent,
-                shadowOffset = 2.dp
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text(
-                        text = "LYRICS TRANSLATION & ROMAJI",
-                        color = p.accent,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 10.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LyricsDisplayMode.entries.forEach { mode ->
-                            BrutalistChip(
-                                label = mode.label,
-                                selected = displayMode == mode,
-                                onClick = {
-                                    displayMode = mode
-                                    if (mode != LyricsDisplayMode.TRANSLATE) showTranslateMenu = false
-                                }
-                            )
-                        }
-                    }
-                    if (displayMode == LyricsDisplayMode.TRANSLATE) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                DropdownMenu(
+                    expanded = showTranslateMenu,
+                    onDismissRequest = { showTranslateMenu = false },
+                    modifier = Modifier.background(p.surfaceElevated)
+                ) {
+                    LyricsDisplayMode.entries.forEach { mode ->
+                        if (mode == LyricsDisplayMode.TRANSLATE) {
                             TargetLanguage.entries.forEach { lang ->
-                                BrutalistChip(
-                                    label = lang.label,
-                                    selected = targetLang == lang,
+                                val sel = displayMode == mode && targetLang == lang
+                                DropdownMenuItem(
+                                    text = { Text("Translate → ${lang.label}", color = if (sel) p.accent else p.ink) },
                                     onClick = {
+                                        displayMode = mode
                                         targetLang = lang
                                         showTranslateMenu = false
                                     }
                                 )
                             }
+                        } else {
+                            val sel = displayMode == mode
+                            DropdownMenuItem(
+                                text = { Text(mode.label, color = if (sel) p.accent else p.ink) },
+                                onClick = {
+                                    displayMode = mode
+                                    showTranslateMenu = false
+                                }
+                            )
                         }
                     }
                 }
             }
         }
 
-        BrutalistBox(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            backgroundColor = p.surface,
-            borderColor = p.border
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(12.dp)
-            ) {
-                if (isLoading || isTranslating) {
-                    CircularProgressIndicator(
-                        color = p.accent,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                } else if (baseTexts.isEmpty()) {
+        Box(modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)) {
+            when {
+                isLoading || isTranslating -> CircularProgressIndicator(
+                    color = activeColor,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+
+                baseTexts.isEmpty() -> Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("Lyrics aren't available", color = activeColor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "NO LYRICS AVAILABLE FOR THIS TRACK.",
-                        color = p.muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.Center)
+                        "We couldn't find lyrics for this song yet.",
+                        color = activeColor.copy(alpha = 0.7f),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
                     )
-                } else if (viewType == LyricsViewType.KARAOKE) {
-                    // TYPE 2: Animated Karaoke Focus Mode (slide + fade + singing progress bar)
+                }
+
+                viewType == LyricsViewType.KARAOKE && syncedLyrics.isNotEmpty() -> {
+                    // Karaoke: one big line at a time, filling as it's sung
                     val curIdx = if (activeIdx >= 0) activeIdx else 0
                     val curStart = syncedLyrics.getOrNull(curIdx)?.timeMs ?: 0L
                     val nextStart = syncedLyrics.getOrNull(curIdx + 1)?.timeMs ?: (curStart + 4000L)
                     val lineDuration = (nextStart - curStart).coerceAtLeast(500L)
-                    val targetLineProgress = if (syncedLyrics.isNotEmpty()) {
-                        ((positionMs - curStart).toFloat() / lineDuration.toFloat()).coerceIn(0f, 1f)
-                    } else 0.5f
-                    val animatedProgress by animateFloatAsState(
-                        targetValue = targetLineProgress,
-                        animationSpec = tween(durationMillis = 250),
-                        label = "karaoke_progress"
-                    )
+                    val target = ((positionMs - curStart).toFloat() / lineDuration.toFloat()).coerceIn(0f, 1f)
+                    val progress by animateFloatAsState(target, tween(250), label = "karaoke_progress")
 
                     AnimatedContent(
                         targetState = curIdx,
                         transitionSpec = {
-                            (slideInVertically(animationSpec = tween(280)) { it / 3 } + fadeIn(tween(280)))
-                                .togetherWith(slideOutVertically(animationSpec = tween(220)) { -it / 3 } + fadeOut(tween(220)))
+                            (slideInVertically(tween(300)) { it / 3 } + fadeIn(tween(300)))
+                                .togetherWith(slideOutVertically(tween(220)) { -it / 3 } + fadeOut(tween(220)))
                         },
-                        label = "karaoke_line"
+                        label = "karaoke_line",
+                        modifier = Modifier.fillMaxSize()
                     ) { idx ->
-                        val curOrig = baseTexts.getOrNull(idx).orEmpty()
-                        val curSec = when (displayMode) {
+                        val secondary = when (displayMode) {
                             LyricsDisplayMode.ORIGINAL -> null
                             LyricsDisplayMode.ROMAJI -> romajiLines.getOrNull(idx)
                             LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
                         }
-                        val nextOrig = baseTexts.getOrNull(idx + 1).orEmpty()
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 8.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(horizontal = 20.dp),
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            BrutalistSticker(text = "SINGING NOW")
-                            Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = curOrig,
-                                color = p.accent,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 23.sp,
-                                lineHeight = 30.sp,
-                                textAlign = TextAlign.Center
+                                text = baseTexts.getOrNull(idx).orEmpty(),
+                                color = activeColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 30.sp,
+                                lineHeight = 36.sp
                             )
-                            if (!curSec.isNullOrBlank() && curSec != curOrig) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = curSec,
-                                    color = p.ink,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    textAlign = TextAlign.Center
-                                )
+                            if (!secondary.isNullOrBlank() && secondary != baseTexts.getOrNull(idx)) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(secondary, color = sungColor, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                             }
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
                             LinearProgressIndicator(
-                                progress = { animatedProgress },
-                                color = p.accent,
-                                trackColor = p.border.copy(alpha = 0.22f),
+                                progress = { progress },
+                                color = activeColor,
+                                trackColor = activeColor.copy(alpha = 0.2f),
                                 modifier = Modifier
-                                    .fillMaxWidth(0.55f)
-                                    .height(4.dp)
+                                    .fillMaxWidth(0.5f)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(2.dp))
                             )
-                            if (nextOrig.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(22.dp))
-                                Text(
-                                    text = "NEXT: $nextOrig",
-                                    color = p.muted,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center
-                                )
+                            baseTexts.getOrNull(idx + 1)?.takeIf { it.isNotBlank() }?.let { next ->
+                                Spacer(modifier = Modifier.height(24.dp))
+                                Text(next, color = upcomingColor, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp)
                             }
                         }
                     }
-                } else {
-                    // TYPE 1: Per Minute Synced List with smooth color highlight
+                }
+
+                else -> {
+                    val synced = syncedLyrics.isNotEmpty()
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 160.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        itemsIndexed(baseTexts) { idx, origLine ->
-                            val isActive = syncedLyrics.isNotEmpty() && idx == activeIdx
-                            val rowBg by animateColorAsState(
-                                targetValue = if (isActive) p.accent else p.surface,
-                                animationSpec = tween(240),
-                                label = "lyric_bg"
-                            )
-                            val secondaryText = when (displayMode) {
+                        itemsIndexed(baseTexts) { idx, line ->
+                            val target = when {
+                                !synced -> activeColor
+                                idx == activeIdx -> activeColor
+                                idx < activeIdx -> sungColor
+                                else -> upcomingColor
+                            }
+                            val color by animateColorAsState(target, tween(300), label = "lyric_color")
+                            val secondary = when (displayMode) {
                                 LyricsDisplayMode.ORIGINAL -> null
                                 LyricsDisplayMode.ROMAJI -> romajiLines.getOrNull(idx)
                                 LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
                             }
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(rowBg)
-                                    .clickable {
+                                    .clickable(enabled = synced) {
                                         syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (syncedLyrics.isNotEmpty()) {
+                                Text(
+                                    text = line,
+                                    color = color,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (synced) 24.sp else 20.sp,
+                                    lineHeight = if (synced) 31.sp else 27.sp
+                                )
+                                if (!secondary.isNullOrBlank() && secondary != line) {
                                     Text(
-                                        text = formatMs(syncedLyrics[idx].timeMs),
-                                        color = if (isActive) p.onAccent.copy(alpha = 0.75f) else p.muted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        modifier = Modifier.width(42.dp)
+                                        text = secondary,
+                                        color = color.copy(alpha = color.alpha * 0.8f),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp
                                     )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = origLine,
-                                        color = if (isActive) p.onAccent else p.ink.copy(alpha = 0.85f),
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontWeight = if (isActive) FontWeight.Black else FontWeight.SemiBold,
-                                        fontSize = if (isActive) 15.sp else 13.sp
-                                    )
-                                    if (!secondaryText.isNullOrBlank() && secondaryText != origLine) {
-                                        Text(
-                                            text = secondaryText,
-                                            color = if (isActive) p.onAccent.copy(alpha = 0.9f) else p.accent,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1200,9 +1232,8 @@ private fun EqualizerPanel(
     val p = LocalYuriPalette.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "EQUALIZER & BASS BOOST",
+            text = "Presets",
             color = p.muted,
-            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp
         )
@@ -1252,8 +1283,7 @@ private fun ModesPanel(
         Text(
             text = "VIBE MODES (PITCH & SPEED)",
             color = p.accent,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -1282,8 +1312,7 @@ private fun ModesPanel(
         Text(
             text = "A-B LOOP (SOLO / CHORUS)",
             color = p.accent,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -1292,18 +1321,18 @@ private fun ModesPanel(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             BrutalistChip(
-                label = if (abLoopStartMs != null) "A: ${formatMs(abLoopStartMs)}" else "SET A",
+                label = if (abLoopStartMs != null) "A: ${formatMs(abLoopStartMs)}" else "Set A",
                 selected = abLoopStartMs != null,
                 onClick = onSetAbLoopA
             )
             BrutalistChip(
-                label = if (abLoopEndMs != null) "B: ${formatMs(abLoopEndMs)}" else "SET B",
+                label = if (abLoopEndMs != null) "B: ${formatMs(abLoopEndMs)}" else "Set B",
                 selected = abLoopEndMs != null,
                 onClick = onSetAbLoopB
             )
             if (abLoopStartMs != null || abLoopEndMs != null) {
                 BrutalistChip(
-                    label = "CLEAR",
+                    label = "Clear",
                     selected = false,
                     onClick = onClearAbLoop
                 )
@@ -1312,10 +1341,9 @@ private fun ModesPanel(
 
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "AUDIO QUALITY",
+            text = "Audio quality",
             color = p.accent,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -1335,10 +1363,9 @@ private fun ModesPanel(
         if (hasVideoAvailable) {
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "VIDEO QUALITY",
+                text = "Video quality",
                 color = p.accent,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Black,
+                fontWeight = FontWeight.Bold,
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -1358,10 +1385,9 @@ private fun ModesPanel(
 
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "PLAYBACK SPEED",
+            text = "Playback speed",
             color = p.accent,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -1381,10 +1407,9 @@ private fun ModesPanel(
         Spacer(modifier = Modifier.height(14.dp))
 
         Text(
-            text = "SLEEP TIMER",
+            text = "Sleep timer",
             color = p.accent,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Black,
+            fontWeight = FontWeight.Bold,
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -1405,11 +1430,74 @@ private fun ModesPanel(
                 )
             }
             BrutalistChip(
-                label = "END OF TRACK",
+                label = "End of track",
                 selected = sleepEndOfTrack,
                 onClick = { onSetSleepTimer(null, true) }
             )
         }
+    }
+}
+
+@Composable
+private fun ToggleIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val p = LocalYuriPalette.current
+    Column(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable { onClick() }
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (active) p.accent else p.ink.copy(alpha = 0.75f),
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(if (active) p.accent else Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun PanelToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val p = LocalYuriPalette.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) p.ink.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) p.accent else p.muted,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = if (selected) p.ink else p.muted,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp
+        )
     }
 }
 

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,69 +58,94 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.yurimusic.R
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.ui.theme.YuriColors
 
+/** The "Liked Songs" artwork: purple → blue gradient with a white heart. */
+@Composable
+fun LikedSongsArt(modifier: Modifier = Modifier, iconSize: Int = 28) {
+    Box(
+        modifier = modifier.background(
+            Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFF8E8EE5), Color(0xFFC4EFD9)))
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Favorite,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize.dp)
+        )
+    }
+}
+
+/** App-wide "music is playing" flag, so any card can animate for the current song. */
+val LocalIsPlaying = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Dark scrim + live equalizer bars, drawn over the artwork of the song that's playing. */
+@Composable
+fun NowPlayingOverlay(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.background(Color.Black.copy(alpha = 0.45f)),
+        contentAlignment = Alignment.Center
+    ) {
+        BrutalistVisualizerBars(isPlaying = LocalIsPlaying.current)
+    }
+}
+
+/**
+ * Flat rounded card. The old "brutalist" hard shadow + thick border are gone for a calmer,
+ * Spotify-like look; the parameters are kept so existing call sites still compile.
+ */
 @Composable
 fun BrutalistBox(
     modifier: Modifier = Modifier,
     backgroundColor: Color = LocalYuriPalette.current.surface,
     borderColor: Color = LocalYuriPalette.current.border,
     shadowColor: Color = LocalYuriPalette.current.shadow,
-    borderWidth: Dp = 2.dp,
-    shadowOffset: Dp = 4.dp,
-    cornerRadius: Dp = 6.dp,
+    borderWidth: Dp = 0.dp,
+    shadowOffset: Dp = 0.dp,
+    cornerRadius: Dp = 8.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    Box(modifier = modifier) {
-        if (shadowOffset > 0.dp) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset(x = shadowOffset, y = shadowOffset)
-                    .background(shadowColor, shape)
-                    .border(1.dp, borderColor.copy(alpha = 0.35f), shape)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(backgroundColor, shape)
-                .border(borderWidth, borderColor, shape)
-                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
-            content = content
-        )
-    }
+    val shape = RoundedCornerShape(if (cornerRadius < 8.dp) 8.dp else cornerRadius)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(backgroundColor, shape)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        content = content
+    )
 }
 
+/** Small, quiet pill label (e.g. "Video", "Playlist"). */
 @Composable
 fun BrutalistSticker(
     text: String,
     modifier: Modifier = Modifier,
-    bgColor: Color = LocalYuriPalette.current.accent,
-    textColor: Color = LocalYuriPalette.current.onAccent
+    bgColor: Color = LocalYuriPalette.current.surfaceElevated,
+    textColor: Color = LocalYuriPalette.current.muted
 ) {
     Box(
         modifier = modifier
-            .background(bgColor, RoundedCornerShape(3.dp))
-            .border(1.5.dp, YuriColors.PureBlack, RoundedCornerShape(3.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .background(bgColor, RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 2.dp)
     ) {
         Text(
-            text = text.uppercase(),
+            text = text,
             color = textColor,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
     }
 }
 
+/** Spotify-style filter pill. */
 @Composable
 fun BrutalistChip(
     label: String,
@@ -126,56 +154,218 @@ fun BrutalistChip(
     modifier: Modifier = Modifier
 ) {
     val p = LocalYuriPalette.current
-    val bg = if (selected) p.accent else p.surface
+    val bg = if (selected) p.accent else p.surfaceElevated
     val fg = if (selected) p.onAccent else p.ink
-    val border = if (selected) YuriColors.PureBlack else p.border.copy(alpha = 0.7f)
-    val shadow = if (selected) YuriColors.PureBlack else p.shadow
-
-    Box(modifier = modifier.padding(end = 3.dp, bottom = 3.dp)) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(x = 2.5.dp, y = 2.5.dp)
-                .background(shadow, RoundedCornerShape(6.dp))
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
         )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(bg, RoundedCornerShape(6.dp))
-                .border(1.8.dp, border, RoundedCornerShape(6.dp))
-                .clickable { onClick() }
-                .padding(horizontal = 13.dp, vertical = 7.dp)
-        ) {
-            Text(
-                text = label,
-                color = fg,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
-        }
     }
 }
 
+/**
+ * Page background: plain colour with a soft lime glow and a light manga screentone
+ * (halftone dots) that fades out near the top, so it gives character without noise.
+ */
 @Composable
 fun GreenYuriMangaBackground(modifier: Modifier = Modifier) {
     val p = LocalYuriPalette.current
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(p.background)
-        val step = 24.dp.toPx()
-        val dotRadius = 1.2.dp.toPx()
-        var y = 0f
-        while (y < size.height) {
-            var x = 0f
+        val fadeHeight = 300.dp.toPx().coerceAtMost(size.height)
+        drawRect(
+            brush = Brush.verticalGradient(
+                listOf(p.accent.copy(alpha = if (p.isLight) 0.10f else 0.12f), Color.Transparent),
+                endY = fadeHeight
+            ),
+            size = androidx.compose.ui.geometry.Size(size.width, fadeHeight)
+        )
+        val step = 14.dp.toPx()
+        var y = step / 2f
+        var row = 0
+        while (y < fadeHeight) {
+            val t = 1f - (y / fadeHeight)
+            val radius = 1.6.dp.toPx() * t
+            var x = if (row % 2 == 0) step / 2f else step
             while (x < size.width) {
-                drawCircle(
-                    color = p.halftoneDot,
-                    radius = dotRadius,
-                    center = Offset(x, y)
-                )
+                // Screentone gets denser toward the top-right, like a manga panel corner
+                val corner = (x / size.width) * t
+                if (corner > 0.25f) {
+                    drawCircle(color = p.halftoneDot, radius = radius * corner * 1.3f, center = Offset(x, y))
+                }
                 x += step
             }
-            y += step
+            y += step * 0.87f
+            row++
+        }
+    }
+}
+
+/** Section heading with a small lime "speed line" marker. */
+@Composable
+fun MangaSectionTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    subtitle: String = ""
+) {
+    val p = LocalYuriPalette.current
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(if (subtitle.isBlank()) 18.dp else 30.dp)
+                .background(p.accent, RoundedCornerShape(2.dp))
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(
+                text = text,
+                color = p.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = p.muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Home hero: lime manga panel with the duo artwork bleeding off the right edge.
+ */
+@Composable
+fun MangaHeroBanner(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    eyebrow: String = "",
+    onDismiss: (() -> Unit)? = null
+) {
+    val p = LocalYuriPalette.current
+    val ink = Color(0xFF111111)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(170.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.accent)
+    ) {
+        // speed lines behind the art
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val origin = Offset(size.width * 0.78f, size.height * 0.45f)
+            for (i in 0 until 18) {
+                val angle = Math.toRadians(i * 20.0)
+                val len = size.maxDimension
+                drawLine(
+                    color = ink.copy(alpha = 0.06f),
+                    start = origin,
+                    end = Offset(
+                        origin.x + (kotlin.math.cos(angle) * len).toFloat(),
+                        origin.y + (kotlin.math.sin(angle) * len).toFloat()
+                    ),
+                    strokeWidth = 6.dp.toPx()
+                )
+            }
+        }
+        Image(
+            painter = painterResource(id = R.drawable.art_manga_duo),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .offset(x = 18.dp, y = 22.dp)
+                .size(210.dp)
+        )
+        if (onDismiss != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.55f))
+                    .clickable { onDismiss() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Hide until tomorrow",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.58f)
+                .padding(start = 16.dp)
+        ) {
+            if (eyebrow.isNotBlank()) {
+                Text(
+                    text = eyebrow.uppercase(),
+                    color = ink.copy(alpha = 0.65f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.2.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+            Text(
+                text = title,
+                color = ink,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 22.sp,
+                lineHeight = 25.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                color = ink.copy(alpha = 0.72f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(ink)
+                    .clickable { onAction() }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = p.accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 }
@@ -405,13 +595,13 @@ fun BrutalistVisualizerBars(
                 modifier = Modifier
                     .width(4.5.dp)
                     .height((20 * frac).dp)
-                    .background(p.accent)
-                    .border(1.dp, YuriColors.PureBlack)
+                    .background(p.accent, RoundedCornerShape(1.dp))
             )
         }
     }
 }
 
+/** Flat Spotify-style list row: artwork, title/artist, like + more. */
 @Composable
 fun TrackRowItem(
     track: YuriTrack,
@@ -420,77 +610,65 @@ fun TrackRowItem(
     onPlay: () -> Unit,
     onToggleLike: () -> Unit,
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    leadingIndex: Int? = null
 ) {
     val p = LocalYuriPalette.current
-    BrutalistBox(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp, end = 4.dp),
-        backgroundColor = if (isCurrent) p.surfaceElevated else p.surface,
-        borderColor = if (isCurrent) p.accent else p.border.copy(alpha = 0.4f),
-        shadowColor = if (isCurrent) p.accent else p.shadow,
-        borderWidth = if (isCurrent) 2.dp else 1.5.dp,
-        shadowOffset = if (isCurrent) 3.dp else 2.dp,
-        cornerRadius = 6.dp,
-        onClick = onPlay
+            .clip(RoundedCornerShape(6.dp))
+            .clickable { onPlay() }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        if (leadingIndex != null) {
+            Text(
+                text = leadingIndex.toString(),
+                color = if (isCurrent) p.accent else p.muted,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.width(28.dp)
+            )
+        }
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(48.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(p.surfaceElevated)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .border(1.5.dp, p.border, RoundedCornerShape(4.dp))
-                    .background(YuriColors.PureBlack)
-            ) {
-                AsyncImage(
-                    model = track.highResThumbnail,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            AsyncImage(
+                model = track.highResThumbnail,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isCurrent) NowPlayingOverlay(Modifier.matchParentSize())
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                color = if (isCurrent) p.accent else p.ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.isVideo) {
-                    Box(
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = "Video",
+                        tint = p.muted,
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .background(p.accent)
-                            .padding(horizontal = 3.dp, vertical = 1.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = "MV",
-                            tint = p.onAccent,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isCurrent) {
-                        BrutalistSticker(
-                            text = "NOW",
-                            modifier = Modifier.padding(end = 6.dp)
-                        )
-                    }
-                    Text(
-                        text = track.title,
-                        color = if (isCurrent && !p.isLight) p.accent else p.ink,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                            .padding(end = 4.dp)
+                            .size(14.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = buildString {
                         append(track.artist)
@@ -500,29 +678,40 @@ fun TrackRowItem(
                         }
                     },
                     color = p.muted,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
 
-            IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
+        if (isLiked) {
+            IconButton(onClick = onToggleLike, modifier = Modifier.size(40.dp)) {
                 Icon(
-                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "Unlike",
+                    tint = p.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        } else {
+            IconButton(onClick = onToggleLike, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Default.FavoriteBorder,
                     contentDescription = "Like",
-                    tint = if (isLiked) p.accent else p.muted,
-                    modifier = Modifier.size(18.dp)
+                    tint = p.muted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
+        }
 
-            IconButton(onClick = onMoreClick, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Options",
-                    tint = p.ink,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+        IconButton(onClick = onMoreClick, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "Options",
+                tint = p.muted,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

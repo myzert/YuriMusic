@@ -1,0 +1,116 @@
+package com.yurimusic.util
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.MediaRouter2
+import android.media.audiofx.AudioEffect
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+
+/**
+ * Phone-specific helpers: output device picker ("Connect"), background-playback
+ * battery exemption (important on vivo / OriginOS, Xiaomi, Oppo…), and system EQ.
+ */
+object DeviceSupport {
+
+    val isVivo: Boolean
+        get() = Build.MANUFACTURER.equals("vivo", ignoreCase = true) ||
+            Build.BRAND.equals("vivo", ignoreCase = true) ||
+            Build.BRAND.equals("iqoo", ignoreCase = true)
+
+    /** Name of the device audio is going to right now, e.g. "Phone speaker" or "Galaxy Buds". */
+    fun currentOutputName(context: Context): String {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "This phone"
+        val outs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
+            .getOrDefault(emptyList())
+        val preferred = listOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET
+        )
+        for (type in preferred) {
+            outs.firstOrNull { it.type == type }?.let { dev ->
+                val name = dev.productName?.toString().orEmpty()
+                return when {
+                    name.isNotBlank() && name != Build.MODEL -> name
+                    type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        type == AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headphones"
+                    else -> "Bluetooth device"
+                }
+            }
+        }
+        return "This phone"
+    }
+
+    /**
+     * Opens the system "play on…" output switcher (Bluetooth, speakers, Cast…).
+     * Android 14+: MediaRouter2 switcher. Android 11–13: Settings media-output panel.
+     * Fallback (some vivo builds hide the panel): Bluetooth settings.
+     */
+    @SuppressLint("NewApi")
+    fun openOutputSwitcher(context: Context) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val shown = runCatching { MediaRouter2.getInstance(context).showSystemOutputSwitcher() }
+                .getOrDefault(false)
+            if (shown) return
+        }
+        val panel = Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+            .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(panel) }.isSuccess) return
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun isBackgroundPlaybackAllowed(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    /** Ask Android to stop killing playback in the background (battery optimisation exemption). */
+    @SuppressLint("BatteryLife")
+    fun requestBackgroundPlayback(context: Context) {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            .setData(Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(direct) }.isSuccess) return
+        openAppDetails(context)
+    }
+
+    fun openAppDetails(context: Context) {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    /** Opens the phone's own equalizer (vivo, Samsung, Dolby…) for our audio session. */
+    fun openSystemEqualizer(context: Context, audioSessionId: Int?): Boolean {
+        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+            .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+            .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (audioSessionId != null && audioSessionId != 0) {
+            intent.putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
+        }
+        return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    fun appVersion(context: Context): String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+    }.getOrDefault("?")
+}

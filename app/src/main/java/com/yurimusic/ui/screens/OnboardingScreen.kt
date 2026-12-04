@@ -156,7 +156,6 @@ fun OnboardingScreen(
                 Text(
                     text = "SKIP",
                     color = p.muted,
-                    fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
                     modifier = Modifier.clickable {
@@ -170,7 +169,7 @@ fun OnboardingScreen(
             Text(
                 text = "Favorite Channels",
                 color = p.ink,
-                fontWeight = FontWeight.Black,
+                fontWeight = FontWeight.Bold,
                 fontSize = 26.sp
             )
             Text(
@@ -189,8 +188,7 @@ fun OnboardingScreen(
                 Text(
                     text = "1. SEARCH REAL ARTIST CHANNELS",
                     color = p.accent,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -253,7 +251,7 @@ fun OnboardingScreen(
                                             Text(
                                                 text = ch.name,
                                                 color = p.ink,
-                                                fontWeight = FontWeight.Black,
+                                                fontWeight = FontWeight.Bold,
                                                 fontSize = 14.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -285,8 +283,7 @@ fun OnboardingScreen(
                     Text(
                         text = "SAVED CHANNELS (${selectedChannels.size})",
                         color = p.accent,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
@@ -308,7 +305,6 @@ fun OnboardingScreen(
                 Text(
                     text = "QUICK PICKS (${selectedArtists.size} SELECTED)",
                     color = p.muted,
-                    fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp
                 )
@@ -338,8 +334,7 @@ fun OnboardingScreen(
                 Text(
                     text = "2. GENRES & VIBES (${selectedGenres.size} SELECTED)",
                     color = p.accent,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -396,8 +391,7 @@ fun OnboardingScreen(
                     Text(
                         text = "SAVE & OPEN FOR YOU",
                         color = p.onAccent,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
                 }
@@ -476,8 +470,7 @@ private fun CustomTagInputRow(
                 Text(
                     text = actionLabel,
                     color = p.onAccent,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 11.sp
                 )
             }

@@ -17,13 +17,20 @@ class LocalLibraryStore(context: Context) {
         prefs.edit().putBoolean(KEY_IS_MANGA_LIGHT, enabled).apply()
     }
 
-    fun getAccentColorArgb(): Long = prefs.getLong(KEY_ACCENT_COLOR, 0xFF8AE800L)
+    fun getAccentColorArgb(): Long = prefs.getLong(KEY_ACCENT_COLOR, 0xFFA6FA04L)
 
     fun setAccentColorArgb(argb: Long) {
         prefs.edit().putLong(KEY_ACCENT_COLOR, argb).apply()
     }
 
-    fun isStaticCover(): Boolean = prefs.getBoolean(KEY_STATIC_COVER, false)
+    /** Epoch-day on which the Home "Daily Mix" card was dismissed (-1 = never). */
+    fun getDailyMixDismissedDay(): Long = prefs.getLong(KEY_DAILY_MIX_DISMISSED_DAY, -1L)
+
+    fun setDailyMixDismissedDay(epochDay: Long) {
+        prefs.edit().putLong(KEY_DAILY_MIX_DISMISSED_DAY, epochDay).apply()
+    }
+
+    fun isStaticCover(): Boolean = prefs.getBoolean(KEY_STATIC_COVER, true)
 
     fun setStaticCover(staticCover: Boolean) {
         prefs.edit().putBoolean(KEY_STATIC_COVER, staticCover).apply()
@@ -169,6 +176,27 @@ class LocalLibraryStore(context: Context) {
         val updated = (listOf(clean) + getSearchHistory().filterNot { it.equals(clean, ignoreCase = true) }).take(15)
         prefs.edit().putString(KEY_SEARCH_HISTORY, JSONArray(updated).toString()).apply()
         return updated
+    }
+
+    fun removeSearchQuery(query: String): List<String> {
+        val updated = getSearchHistory().filterNot { it.equals(query, ignoreCase = true) }
+        prefs.edit().putString(KEY_SEARCH_HISTORY, JSONArray(updated).toString()).apply()
+        return updated
+    }
+
+    fun clearSearchHistory() {
+        prefs.edit().remove(KEY_SEARCH_HISTORY).apply()
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(KEY_HISTORY).apply()
+    }
+
+    // --- Generic boolean settings (playback / display toggles) ---
+    fun getFlag(key: String, default: Boolean): Boolean = prefs.getBoolean("flag_$key", default)
+
+    fun setFlag(key: String, value: Boolean) {
+        prefs.edit().putBoolean("flag_$key", value).apply()
     }
 
     fun getPlaylists(): List<YuriPlaylist> {
@@ -344,5 +372,6 @@ class LocalLibraryStore(context: Context) {
         private const val KEY_IS_MANGA_LIGHT = "is_manga_light"
         private const val KEY_ACCENT_COLOR = "accent_color_argb"
         private const val KEY_STATIC_COVER = "player_static_cover"
+        private const val KEY_DAILY_MIX_DISMISSED_DAY = "daily_mix_dismissed_day"
     }
 }

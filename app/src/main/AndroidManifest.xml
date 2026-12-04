@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lets the user exempt playback from battery optimisation (vivo/OriginOS kills music otherwise) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:name=".YuriMusicApp"
@@ -108,5 +110,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/yuri_widget_info" />
         </receiver>
+
+        <!--
+            Code on the Go / AndroidIDE injects a "log sender" into debug builds. On Android 12+
+            (and aggressively on vivo / OriginOS) it crashes the app at startup with
+            ForegroundServiceStartNotAllowedException when the process is started in the
+            background (widget, media button, Bluetooth). Strip it from the merged manifest.
+        -->
+        <provider
+            android:name="com.itsaky.androidide.logsender.utils.LogSenderInstaller"
+            android:authorities="${applicationId}.logsender"
+            tools:node="remove" />
+        <service
+            android:name="com.itsaky.androidide.logsender.LogSenderService"
+            tools:node="remove" />
     </application>
 </manifest>

@@ -25,13 +25,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,391 +53,506 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import coil.annotation.ExperimentalCoilApi
+import coil.imageLoader
 import com.yurimusic.data.model.AudioQuality
 import com.yurimusic.data.model.VideoQuality
-import com.yurimusic.ui.components.BrutalistBox
 import com.yurimusic.ui.components.BrutalistChip
-import com.yurimusic.ui.components.BrutalistSticker
 import com.yurimusic.ui.theme.AccentColorPresets
 import com.yurimusic.ui.theme.LocalYuriPalette
-import com.yurimusic.ui.theme.YuriColors
+import com.yurimusic.util.DeviceSupport
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
+/** All toggles/values shown on the Settings screen. */
+data class SettingsState(
+    val isMangaLight: Boolean,
+    val accentColorArgb: Long,
+    val useStaticCover: Boolean,
+    val artworkBackground: Boolean,
+    val showDailyMix: Boolean,
+    val audioQuality: AudioQuality,
+    val videoQuality: VideoQuality,
+    val isAutoplay: Boolean,
+    val skipSilence: Boolean,
+    val pauseOnDisconnect: Boolean,
+    val pauseForOtherApps: Boolean,
+    val keepScreenOn: Boolean,
+    val phoneEffects: Boolean = true
+)
+
+class SettingsActions(
+    val onBack: () -> Unit,
+    val onSetMangaLight: (Boolean) -> Unit,
+    val onSetAccentColor: (Long) -> Unit,
+    val onSetStaticCover: (Boolean) -> Unit,
+    val onSetArtworkBackground: (Boolean) -> Unit,
+    val onSetShowDailyMix: (Boolean) -> Unit,
+    val onEditTaste: () -> Unit,
+    val onSelectAudioQuality: (AudioQuality) -> Unit,
+    val onSelectVideoQuality: (VideoQuality) -> Unit,
+    val onToggleAutoplay: () -> Unit,
+    val onSetSkipSilence: (Boolean) -> Unit,
+    val onSetPauseOnDisconnect: (Boolean) -> Unit,
+    val onSetPauseForOtherApps: (Boolean) -> Unit,
+    val onSetKeepScreenOn: (Boolean) -> Unit,
+    val onClearSearchHistory: () -> Unit,
+    val onClearListeningHistory: () -> Unit,
+    val audioSessionId: () -> Int?,
+    val onSetPhoneEffects: (Boolean) -> Unit = {}
+)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalCoilApi::class)
 @Composable
-fun SettingsScreen(
-    isMangaLight: Boolean,
-    accentColorArgb: Long,
-    useStaticCover: Boolean,
-    audioQuality: AudioQuality,
-    videoQuality: VideoQuality,
-    isAutoplay: Boolean,
-    onBack: () -> Unit,
-    onSetMangaLight: (Boolean) -> Unit,
-    onSetAccentColor: (Long) -> Unit,
-    onSetStaticCover: (Boolean) -> Unit,
-    onEditTaste: () -> Unit,
-    onSelectAudioQuality: (AudioQuality) -> Unit,
-    onSelectVideoQuality: (VideoQuality) -> Unit,
-    onToggleAutoplay: () -> Unit
-) {
+fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
     val p = LocalYuriPalette.current
     val context = LocalContext.current
-    var hexInput by remember {
-        mutableStateOf(String.format("#%06X", (0xFFFFFF and accentColorArgb.toInt())))
+    var hexInput by remember(state.accentColorArgb) {
+        mutableStateOf(String.format("#%06X", (0xFFFFFF and state.accentColorArgb.toInt())))
     }
-    var iconStatusMsg by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    // Re-check things the user may have changed in system settings when we come back
+    var bgAllowed by remember { mutableStateOf(DeviceSupport.isBackgroundPlaybackAllowed(context)) }
+    var outputName by remember { mutableStateOf(DeviceSupport.currentOutputName(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                bgAllowed = DeviceSupport.isBackgroundPlaybackAllowed(context)
+                outputName = DeviceSupport.currentOutputName(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     fun switchLauncherIcon(aliasSuffix: String, label: String) {
-        try {
+        toast = try {
             val pm = context.packageManager
             val pkg = context.packageName
-            val aliases = listOf(".LauncherDefault", ".LauncherGreen", ".LauncherRound")
-            aliases.forEach { alias ->
-                val state = if (alias == aliasSuffix) {
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                } else {
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                }
+            listOf(".LauncherDefault", ".LauncherGreen", ".LauncherRound").forEach { alias ->
                 pm.setComponentEnabledSetting(
                     ComponentName(pkg, "$pkg$alias"),
-                    state,
+                    if (alias == aliasSuffix) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                     PackageManager.DONT_KILL_APP
                 )
             }
-            iconStatusMsg = "App icon changed to $label!"
+            "App icon changed to $label"
         } catch (_: Exception) {
-            iconStatusMsg = "Icon switch not supported on this launcher"
+            "This launcher doesn't support icon switching"
         }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = p.ink
-                    )
+                IconButton(onClick = actions.onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = p.ink)
                 }
-                Column {
-                    Text(
-                        text = "SETTINGS // YURIMUSIC",
-                        color = p.ink,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 18.sp
-                    )
-                    Text(
-                        text = "THEME, CUSTOM COLOR, ICON, PLAYER & AUDIO",
-                        color = p.muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp
-                    )
+                Text("Settings", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            }
+            toast?.let {
+                Text(
+                    text = it,
+                    color = p.onAccent,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.accent)
+                        .clickable { toast = null }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // ---------------- Devices & phone ----------------
+        item { Header("Devices") }
+        item {
+            NavRow(
+                icon = Icons.Default.Speaker,
+                title = "Connect to a device",
+                subtitle = "Listening on: $outputName",
+                onClick = { DeviceSupport.openOutputSwitcher(context) }
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.BatteryChargingFull,
+                title = "Background playback",
+                subtitle = when {
+                    bgAllowed -> "Allowed — music keeps playing with the screen off"
+                    DeviceSupport.isVivo -> "Recommended on vivo: stop the system from killing music"
+                    else -> "Allow so the system doesn't stop music in the background"
+                },
+                trailing = if (bgAllowed) "On" else null,
+                onClick = {
+                    if (bgAllowed) DeviceSupport.openAppDetails(context)
+                    else DeviceSupport.requestBackgroundPlayback(context)
+                }
+            )
+        }
+        item {
+            SwitchRow(
+                title = if (DeviceSupport.isVivo) "Use vivo DeepField" else "Use phone sound effects",
+                subtitle = if (DeviceSupport.isVivo) "Let DeepField (Panoramic Surround, Clear Voice…) process YuriMusic, like Spotify"
+                else "Let Dolby / Dirac / built-in effects process YuriMusic",
+                checked = state.phoneEffects,
+                onChange = actions.onSetPhoneEffects
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.Equalizer,
+                title = if (DeviceSupport.isVivo) "DeepField settings" else "Phone sound effects",
+                subtitle = if (DeviceSupport.isVivo) "Pick a DeepField mode for YuriMusic"
+                else "Open the system equalizer / sound effects",
+                onClick = {
+                    if (!DeviceSupport.openSystemEqualizer(context, actions.audioSessionId())) {
+                        toast = if (DeviceSupport.isVivo)
+                            "Open Settings → Sound & vibration → Audio effects (DeepField) on your phone"
+                        else "No system equalizer on this phone — use the in-player Equalizer"
+                    }
+                }
+            )
+        }
+
+        // ---------------- Playback ----------------
+        item { Header("Playback") }
+        item {
+            SwitchRow("Autoplay", "Keep playing similar songs when your queue ends", state.isAutoplay) {
+                actions.onToggleAutoplay()
+            }
+        }
+        item {
+            SwitchRow("Skip silence", "Trim silent gaps inside tracks", state.skipSilence, actions.onSetSkipSilence)
+        }
+        item {
+            SwitchRow(
+                "Pause when headphones disconnect",
+                "Stop playback when wired or Bluetooth audio is unplugged",
+                state.pauseOnDisconnect,
+                actions.onSetPauseOnDisconnect
+            )
+        }
+        item {
+            SwitchRow(
+                "Pause for other apps",
+                "Pause during calls, videos or other music apps",
+                state.pauseForOtherApps,
+                actions.onSetPauseForOtherApps
+            )
+        }
+        item {
+            SwitchRow(
+                "Keep screen on in player",
+                "Handy for lyrics and karaoke",
+                state.keepScreenOn,
+                actions.onSetKeepScreenOn
+            )
+        }
+
+        // ---------------- Quality ----------------
+        item { Header("Audio quality") }
+        item {
+            ChipRow {
+                AudioQuality.entries.forEach { q ->
+                    BrutalistChip(q.label, state.audioQuality == q, { actions.onSelectAudioQuality(q) })
+                }
+            }
+        }
+        item { Header("Video quality") }
+        item {
+            ChipRow {
+                VideoQuality.entries.forEach { q ->
+                    BrutalistChip(q.label, state.videoQuality == q, { actions.onSelectVideoQuality(q) })
                 }
             }
         }
 
-        // 1. Theme Mode
+        // ---------------- Display ----------------
+        item { Header("Display") }
         item {
-            SettingsCard(title = "THEME MODE") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrutalistChip(
-                        label = "Dark Mode",
-                        selected = !isMangaLight,
-                        onClick = { onSetMangaLight(false) }
-                    )
-                    BrutalistChip(
-                        label = "Light Manga Zine",
-                        selected = isMangaLight,
-                        onClick = { onSetMangaLight(true) }
-                    )
-                }
-            }
+            SwitchRow("Light mode", "Manga-paper white theme", state.isMangaLight, actions.onSetMangaLight)
         }
-
-        // 2. 100% Custom Accent Color
         item {
-            SettingsCard(title = "CUSTOM ACCENT COLOR (100% FULL UI)") {
+            SwitchRow(
+                "Show Daily Mix card",
+                "The lime card on Home (✕ hides it for one day)",
+                state.showDailyMix,
+                actions.onSetShowDailyMix
+            )
+        }
+        item {
+            SwitchRow(
+                "Colourful player background",
+                "Tint the player with the colours of the cover art",
+                state.artworkBackground,
+                actions.onSetArtworkBackground
+            )
+        }
+        item {
+            SwitchRow(
+                "Vinyl record in player",
+                "Show a spinning record instead of the cover",
+                !state.useStaticCover
+            ) { actions.onSetStaticCover(!it) }
+        }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("Accent colour", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AccentColorPresets.presets.forEach { (name, argb) ->
-                        val selected = accentColorArgb == argb
+                        val selected = state.accentColorArgb == argb
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                onSetAccentColor(argb)
-                                hexInput = String.format("#%06X", (0xFFFFFF and argb.toInt()))
-                            }
+                            modifier = Modifier
+                                .width(52.dp)
+                                .clickable { actions.onSetAccentColor(argb) }
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(Color(argb))
-                                    .border(
-                                        width = if (selected) 3.dp else 1.5.dp,
-                                        color = if (selected) p.ink else YuriColors.PureBlack,
-                                        shape = CircleShape
-                                    ),
+                                    .border(if (selected) 2.dp else 0.dp, p.ink, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = name,
-                                        tint = YuriColors.PureBlack,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Default.Check, name, tint = Color(0xFF111111), modifier = Modifier.size(18.dp))
                                 }
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = name.substringBefore(" "),
-                                color = p.muted,
-                                fontSize = 10.sp
-                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(name.substringBefore(" "), color = p.muted, fontSize = 10.sp, maxLines = 1)
                         }
                     }
                 }
-
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(p.background)
-                            .border(1.5.dp, p.border, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(p.surfaceElevated)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
                         BasicTextField(
                             value = hexInput,
                             onValueChange = { hexInput = it },
                             singleLine = true,
-                            textStyle = TextStyle(
-                                color = p.ink,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            ),
+                            textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
                             cursorBrush = SolidColor(p.accent),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    BrutalistBox(
-                        backgroundColor = p.accent,
-                        borderColor = YuriColors.PureBlack,
-                        shadowOffset = 2.dp,
-                        onClick = {
-                            val clean = hexInput.trim().removePrefix("#")
-                            val parsed = clean.toLongOrNull(16)
-                            if (parsed != null && (clean.length == 6 || clean.length == 8)) {
-                                val argb = if (clean.length == 6) (0xFF000000L or parsed) else parsed
-                                onSetAccentColor(argb)
-                            }
-                        }
-                    ) {
-                        Text(
-                            text = "APPLY HEX",
-                            color = p.onAccent,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Player Artwork Style (SAMPUL | PIRINGAN HITAM)
-        item {
-            SettingsCard(title = "PLAYER ARTWORK STYLE") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrutalistChip(
-                        label = "Piringan Hitam (3D)",
-                        selected = !useStaticCover,
-                        onClick = { onSetStaticCover(false) }
-                    )
-                    BrutalistChip(
-                        label = "Sampul (Cover)",
-                        selected = useStaticCover,
-                        onClick = { onSetStaticCover(true) }
-                    )
-                }
-            }
-        }
-
-        // 4. App Launcher Icon
-        item {
-            SettingsCard(title = "APP LAUNCHER ICON") {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BrutalistChip(
-                        label = "Default Logo",
-                        selected = false,
-                        onClick = { switchLauncherIcon(".LauncherDefault", "Default Logo") }
-                    )
-                    BrutalistChip(
-                        label = "Green Yuri",
-                        selected = false,
-                        onClick = { switchLauncherIcon(".LauncherGreen", "Green Yuri") }
-                    )
-                    BrutalistChip(
-                        label = "Round Logo",
-                        selected = false,
-                        onClick = { switchLauncherIcon(".LauncherRound", "Round Logo") }
-                    )
-                }
-                iconStatusMsg?.let { msg ->
-                    Spacer(modifier = Modifier.height(6.dp))
-                    BrutalistSticker(text = msg)
-                }
-            }
-        }
-
-        // 5. Favorite Artist Channels & Genres
-        item {
-            SettingsCard(title = "ARTIST CHANNELS & GENRES") {
-                BrutalistBox(
-                    backgroundColor = p.surfaceElevated,
-                    borderColor = p.border,
-                    shadowOffset = 2.dp,
-                    onClick = onEditTaste
-                ) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "EDIT FAVORITE ARTIST CHANNELS & GENRES ›",
-                        color = p.ink,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-        }
-
-        // 6. Audio & Video Quality + Autoplay
-        item {
-            SettingsCard(title = "STREAM QUALITY & RADIO") {
-                Text(
-                    text = "AUDIO QUALITY",
-                    color = p.muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AudioQuality.entries.forEach { q ->
-                        BrutalistChip(
-                            label = q.label,
-                            selected = audioQuality == q,
-                            onClick = { onSelectAudioQuality(q) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "VIDEO QUALITY",
-                    color = p.muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VideoQuality.entries.forEach { vq ->
-                        BrutalistChip(
-                            label = vq.label,
-                            selected = videoQuality == vq,
-                            onClick = { onSelectVideoQuality(vq) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "YT MUSIC AUTOPLAY RADIO",
-                        color = p.ink,
-                        fontFamily = FontFamily.Monospace,
+                        text = "Apply",
+                        color = p.onAccent,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                    Switch(
-                        checked = isAutoplay,
-                        onCheckedChange = { onToggleAutoplay() },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = p.onAccent,
-                            checkedTrackColor = p.accent
-                        )
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(p.accent)
+                            .clickable {
+                                val clean = hexInput.trim().removePrefix("#")
+                                val parsed = clean.toLongOrNull(16)
+                                if (parsed != null && (clean.length == 6 || clean.length == 8)) {
+                                    actions.onSetAccentColor(if (clean.length == 6) (0xFF000000L or parsed) else parsed)
+                                } else {
+                                    toast = "Use a hex colour like #A6FA04"
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                 }
             }
         }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("App icon", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrutalistChip("Default", false, { switchLauncherIcon(".LauncherDefault", "Default") })
+                    BrutalistChip("Manga", false, { switchLauncherIcon(".LauncherGreen", "Manga") })
+                    BrutalistChip("Round", false, { switchLauncherIcon(".LauncherRound", "Round") })
+                }
+            }
+        }
+
+        // ---------------- Taste ----------------
+        item { Header("Your taste") }
+        item {
+            NavRow(
+                icon = Icons.Default.Favorite,
+                title = "Favourite artists & genres",
+                subtitle = "Tune Home recommendations",
+                onClick = actions.onEditTaste
+            )
+        }
+
+        // ---------------- Storage ----------------
+        item { Header("Storage & privacy") }
+        item {
+            NavRow(Icons.Default.History, "Clear search history", "Remove recent searches") {
+                confirm = "Clear all recent searches?" to {
+                    actions.onClearSearchHistory()
+                    toast = "Search history cleared"
+                }
+            }
+        }
+        item {
+            NavRow(Icons.Default.DeleteOutline, "Clear listening history", "Reset Recently played") {
+                confirm = "Clear your listening history?" to {
+                    actions.onClearListeningHistory()
+                    toast = "Listening history cleared"
+                }
+            }
+        }
+        item {
+            NavRow(Icons.Default.Image, "Clear image cache", "Free space used by cover art") {
+                runCatching {
+                    context.imageLoader.memoryCache?.clear()
+                    context.imageLoader.diskCache?.clear()
+                }
+                toast = "Image cache cleared"
+            }
+        }
+
+        // ---------------- About ----------------
+        item { Header("About") }
+        item {
+            NavRow(
+                icon = Icons.Default.Info,
+                title = "YuriMusic",
+                subtitle = "Version ${DeviceSupport.appVersion(context)} • ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+                onClick = { DeviceSupport.openAppDetails(context) }
+            )
+        }
+    }
+
+    confirm?.let { (question, action) ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            containerColor = p.surfaceElevated,
+            title = { Text(question, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+            text = { Text("This can't be undone.", color = p.muted) },
+            confirmButton = {
+                TextButton(onClick = { action(); confirm = null }) {
+                    Text("Clear", color = p.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = null }) { Text("Cancel", color = p.muted) }
+            }
+        )
     }
 }
 
 @Composable
-private fun SettingsCard(
+private fun Header(text: String) {
+    val p = LocalYuriPalette.current
+    Text(
+        text = text,
+        color = p.ink,
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 6.dp)
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipRow(content: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) { content() }
+}
+
+@Composable
+private fun SwitchRow(
     title: String,
-    content: @Composable () -> Unit
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
 ) {
     val p = LocalYuriPalette.current
-    BrutalistBox(
-        backgroundColor = p.surface,
-        borderColor = p.border.copy(alpha = 0.65f),
-        shadowColor = p.shadow,
-        shadowOffset = 3.dp,
-        cornerRadius = 8.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
-        ) {
-            Text(
-                text = title,
-                color = p.accent,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Black,
-                fontSize = 11.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            content()
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = p.muted, fontSize = 12.sp)
         }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = p.onAccent,
+                checkedTrackColor = p.accent,
+                uncheckedThumbColor = p.muted,
+                uncheckedTrackColor = p.surfaceElevated,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
+}
+
+@Composable
+private fun NavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    trailing: String? = null,
+    onClick: () -> Unit
+) {
+    val p = LocalYuriPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = p.muted, modifier = Modifier.size(24.dp))
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = p.muted, fontSize = 12.sp)
+        }
+        if (trailing != null) {
+            Text(trailing, color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = p.muted)
     }
 }

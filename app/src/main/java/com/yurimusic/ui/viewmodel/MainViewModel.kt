@@ -71,6 +71,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _accentColorArgb = MutableStateFlow(store.getAccentColorArgb())
     val accentColorArgb: StateFlow<Long> = _accentColorArgb.asStateFlow()
 
+    // --- Extra settings (persisted) ---
+    private val _skipSilence = MutableStateFlow(store.getFlag("skip_silence", false))
+    val skipSilence: StateFlow<Boolean> = _skipSilence.asStateFlow()
+
+    private val _pauseOnDisconnect = MutableStateFlow(store.getFlag("pause_on_disconnect", true))
+    val pauseOnDisconnect: StateFlow<Boolean> = _pauseOnDisconnect.asStateFlow()
+
+    private val _pauseForOtherApps = MutableStateFlow(store.getFlag("audio_focus", true))
+    val pauseForOtherApps: StateFlow<Boolean> = _pauseForOtherApps.asStateFlow()
+
+    private val _keepScreenOn = MutableStateFlow(store.getFlag("keep_screen_on", false))
+    val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
+
+    private val _showDailyMix = MutableStateFlow(store.getFlag("show_daily_mix", true))
+    val showDailyMix: StateFlow<Boolean> = _showDailyMix.asStateFlow()
+
+    private val _artworkBackground = MutableStateFlow(store.getFlag("artwork_bg", true))
+    /** Player background: colour from the artwork (true) or plain theme colour (false). */
+    val artworkBackground: StateFlow<Boolean> = _artworkBackground.asStateFlow()
+
+    private val _phoneEffects = MutableStateFlow(store.getFlag("phone_effects", true))
+    /** Let vivo DeepField / Dolby / other phone sound effects process YuriMusic audio. */
+    val phoneEffects: StateFlow<Boolean> = _phoneEffects.asStateFlow()
+
+    fun setPhoneEffects(v: Boolean) {
+        _phoneEffects.value = v
+        store.setFlag("phone_effects", v)
+        YuriMediaService.setPhoneEffectsEnabled(v)
+    }
+
+    fun setSkipSilence(v: Boolean) { _skipSilence.value = v; store.setFlag("skip_silence", v); applyPlayerPrefs() }
+    fun setPauseOnDisconnect(v: Boolean) { _pauseOnDisconnect.value = v; store.setFlag("pause_on_disconnect", v); applyPlayerPrefs() }
+    fun setPauseForOtherApps(v: Boolean) { _pauseForOtherApps.value = v; store.setFlag("audio_focus", v); applyPlayerPrefs() }
+    fun setKeepScreenOn(v: Boolean) { _keepScreenOn.value = v; store.setFlag("keep_screen_on", v) }
+    fun setShowDailyMix(v: Boolean) { _showDailyMix.value = v; store.setFlag("show_daily_mix", v) }
+    fun setArtworkBackground(v: Boolean) { _artworkBackground.value = v; store.setFlag("artwork_bg", v) }
+
+    private fun applyPlayerPrefs() {
+        val player = YuriMediaService.sharedPlayer ?: return
+        runCatching {
+            player.skipSilenceEnabled = _skipSilence.value
+            player.setHandleAudioBecomingNoisy(_pauseOnDisconnect.value)
+            player.setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                _pauseForOtherApps.value
+            )
+        }
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        _searchHistory.value = store.removeSearchQuery(query)
+    }
+
+    fun clearSearchHistory() {
+        store.clearSearchHistory()
+        _searchHistory.value = emptyList()
+    }
+
+    fun clearListeningHistory() {
+        store.clearHistory()
+        _historyTracks.value = emptyList()
+    }
+
+    // Daily Mix card: hidden for the rest of the day once dismissed, back tomorrow.
+    private val _dailyMixDismissedDay = MutableStateFlow(store.getDailyMixDismissedDay())
+    val dailyMixDismissedDay: StateFlow<Long> = _dailyMixDismissedDay.asStateFlow()
+
+    fun dismissDailyMix() {
+        val today = java.time.LocalDate.now().toEpochDay()
+        _dailyMixDismissedDay.value = today
+        store.setDailyMixDismissedDay(today)
+    }
+
     private val _useStaticCover = MutableStateFlow(store.isStaticCover())
     val useStaticCover: StateFlow<Boolean> = _useStaticCover.asStateFlow()
 
@@ -162,7 +238,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isShuffle = MutableStateFlow(false)
     val isShuffle: StateFlow<Boolean> = _isShuffle.asStateFlow()
 
-    private val _isAutoplay = MutableStateFlow(true)
+    private val _isAutoplay = MutableStateFlow(store.getFlag("autoplay", true))
     val isAutoplay: StateFlow<Boolean> = _isAutoplay.asStateFlow()
 
     private val _playbackSpeed = MutableStateFlow(1.0f)
@@ -200,6 +276,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var playJob: Job? = null
+
+    // --- Endless playback helpers ---
+    private val shufflePlayed = mutableSetOf<String>()
+    private var isExtendingQueue = false
+    private var consecutiveFailures = 0
+    private var errorRetryTrackId: String? = null
     private var sleepJob: Job? = null
     private var suggestionJob: Job? = null
 
@@ -236,23 +318,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val controller = future.get()
                 mediaController = controller
-                controller.addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        _isPlaying.value = isPlaying
-                        val t = _currentTrack.value
-                        if (t != null) {
-                            YuriMusicWidgetProvider.refreshAll(getApplication(), t.title, t.artist, isPlaying)
+                applyPlayerPrefs()
+                // UI "playing" follows the user's intent (playWhenReady), like Spotify:
+                // the pause icon shows immediately, even while the song is still buffering.
+                fun syncPlayingState() {
+                    val playing = controller.playWhenReady &&
+                        controller.playbackState != Player.STATE_ENDED &&
+                        controller.playbackState != Player.STATE_IDLE
+                    if (_isPlaying.value != playing) {
+                        _isPlaying.value = playing
+                        _currentTrack.value?.let { t ->
+                            YuriMusicWidgetProvider.refreshAll(getApplication(), t.title, t.artist, playing)
                         }
                     }
+                }
+                syncPlayingState()
+                controller.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) = syncPlayingState()
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = syncPlayingState()
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        syncPlayingState()
                         _isBuffering.value = playbackState == Player.STATE_BUFFERING
                         if (playbackState == Player.STATE_READY) {
                             val d = controller.duration
                             if (d > 0) _durationMs.value = d
+                            consecutiveFailures = 0
+                            ensureEndlessQueue()
                         } else if (playbackState == Player.STATE_ENDED) {
                             handleTrackEnded()
                         }
+                    }
+
+                    // Stream links expire / networks drop: retry once at the same spot, then skip
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        recoverFromPlaybackError()
                     }
                 })
             } catch (_: Exception) {
@@ -306,16 +407,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getPreferredGenres(): List<String> = store.getSelectedGenres()
 
+    private var artistJob: Job? = null
+    private var artistRequestId = 0
+
     fun openArtistProfile(artistName: String, browseId: String? = null) {
-        _openedArtist.value = YuriArtist(
+        artistJob?.cancel()
+        val reqId = ++artistRequestId
+        val placeholder = YuriArtist(
             id = browseId ?: artistName,
             name = artistName,
             browseId = browseId
         )
-        viewModelScope.launch {
-            _isArtistLoading.value = true
-            _openedArtist.value = YouTubeMusicClient.getArtistProfile(artistName, browseId)
-            _isArtistLoading.value = false
+        _openedArtist.value = placeholder
+        _isArtistLoading.value = true
+        artistJob = viewModelScope.launch {
+            try {
+                val loaded = runCatching {
+                    YouTubeMusicClient.getArtistProfile(artistName, browseId)
+                }.getOrNull()
+                // Only apply if the user is still looking at this same channel.
+                if (reqId == artistRequestId && _openedArtist.value === placeholder) {
+                    if (loaded != null) {
+                        _openedArtist.value = loaded
+                    } else {
+                        _errorBanner.value = "Couldn't load channel. Check your connection."
+                    }
+                }
+            } finally {
+                if (reqId == artistRequestId) _isArtistLoading.value = false
+            }
         }
     }
 
@@ -342,20 +462,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadAllArtistSongs(artist: YuriArtist) {
-        viewModelScope.launch {
-            _isArtistLoading.value = true
-            val more = YouTubeMusicClient.search(artist.name, SearchFilter.SONGS).tracks
-                .filter {
+        artistJob?.cancel()
+        val reqId = ++artistRequestId
+        _isArtistLoading.value = true
+        artistJob = viewModelScope.launch {
+            try {
+                val more = runCatching {
+                    YouTubeMusicClient.search(artist.name, SearchFilter.SONGS).tracks
+                }.getOrDefault(emptyList()).filter {
                     it.artist.contains(artist.name, ignoreCase = true) ||
                         it.title.contains(artist.name, ignoreCase = true)
                 }
-            val merged = (artist.topTracks + more).distinctBy { it.id }
-            _openedArtist.value = artist.copy(topTracks = merged)
-            _isArtistLoading.value = false
+                val current = _openedArtist.value
+                if (reqId == artistRequestId && current != null && current.id == artist.id) {
+                    _openedArtist.value = current.copy(
+                        topTracks = (current.topTracks + more).distinctBy { it.id }
+                    )
+                }
+            } finally {
+                if (reqId == artistRequestId) _isArtistLoading.value = false
+            }
         }
     }
 
     fun closeArtistProfile() {
+        artistJob?.cancel()
+        artistRequestId++
+        artistJob = null
+        _isArtistLoading.value = false
         _openedArtist.value = null
     }
 
@@ -485,6 +619,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = q
         suggestionJob?.cancel()
         if (q.isBlank()) {
+            _searchResults.value = SearchResults()
             _searchSuggestions.value = emptyList()
             return
         }
@@ -638,7 +773,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (streams == null) {
                 _isBuffering.value = false
-                _errorBanner.value = "Failed to load stream for ${track.title}"
+                skipUnplayable(track)
                 return@launch
             }
             currentStreamResult = streams
@@ -658,7 +793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (urlToPlay.isNullOrBlank()) {
                 _isBuffering.value = false
-                _errorBanner.value = "No playable stream found"
+                skipUnplayable(track)
                 return@launch
             }
 
@@ -689,15 +824,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         controller.prepare()
         controller.play()
         applyEqualizer(_eqPreset.value)
-        YuriMusicWidgetProvider.refreshAll(getApplication(), track.title, track.artist, true)
+        YuriMusicWidgetProvider.refreshAll(
+            getApplication(), track.title, track.artist, true, artUrl = track.highResThumbnail
+        )
     }
 
     fun togglePlayPause() {
         val controller = mediaController ?: return
-        if (controller.isPlaying) {
+        // Use playWhenReady, not isPlaying: isPlaying is false while buffering,
+        // which made "pause" during loading call play() again (nothing happened).
+        if (controller.playWhenReady && controller.playbackState != Player.STATE_ENDED) {
             controller.pause()
+            _isPlaying.value = false
         } else {
+            if (controller.playbackState == Player.STATE_ENDED) controller.seekTo(0L)
             controller.play()
+            _isPlaying.value = true
         }
     }
 
@@ -760,9 +902,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (q.isEmpty()) return
 
         if (_isShuffle.value && q.size > 1) {
-            val nextIdx = (q.indices).filter { it != _currentIndex.value }.random()
+            // Prefer songs not played yet this session; when all are played, autoplay adds more
+            val fresh = q.indices.filter { it != _currentIndex.value && q[it].id !in shufflePlayed }
+            val pool = fresh.ifEmpty { q.indices.filter { it != _currentIndex.value } }
+            val nextIdx = pool.random()
             _currentIndex.value = nextIdx
+            shufflePlayed += q[nextIdx].id
             startPlayingTrack(q[nextIdx], fetchUpNext = false)
+            ensureEndlessQueue()
             return
         }
 
@@ -770,26 +917,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (nextIdx < q.size) {
             _currentIndex.value = nextIdx
             startPlayingTrack(q[nextIdx], fetchUpNext = false)
-            // Pre-fetch more YT Music recommendations if near end of queue
-            if (nextIdx >= q.size - 2 && _isAutoplay.value) {
-                extendQueueFromYTMusic(q[nextIdx])
-            }
+            ensureEndlessQueue()
         } else if (_repeatMode.value == RepeatMode.ALL) {
             _currentIndex.value = 0
             startPlayingTrack(q[0], fetchUpNext = false)
         } else if (_isAutoplay.value) {
-            val lastTrack = q.last()
+            // Endless ("live") playback: never stop, keep finding songs (retrying if offline)
             viewModelScope.launch {
-                val upNext = YouTubeMusicClient.getUpNextQueue(lastTrack.id, lastTrack.playlistId)
-                val fresh = upNext.tracks.filter { candidate -> q.none { it.id == candidate.id } }
-                if (fresh.isNotEmpty()) {
-                    val updated = q + fresh
-                    _queue.value = updated
-                    val idx = q.size
-                    _currentIndex.value = idx
-                    startPlayingTrack(updated[idx], fetchUpNext = false)
+                _isBuffering.value = true
+                var more: List<YuriTrack> = emptyList()
+                for (attempt in 0 until 6) {
+                    more = findMoreTracks(_queue.value)
+                    if (more.isNotEmpty()) break
+                    delay(2000L * (attempt + 1))
+                }
+                _isBuffering.value = false
+                if (more.isEmpty()) {
+                    _errorBanner.value = "Couldn't find more songs. Check your connection."
+                    return@launch
+                }
+                val base = _queue.value
+                _queue.value = base + more
+                _currentIndex.value = base.size
+                startPlayingTrack(_queue.value[base.size], fetchUpNext = false)
+            }
+        }
+    }
+
+
+    /** Keep at least a few songs ahead in the queue while Autoplay is on. */
+    private fun ensureEndlessQueue() {
+        if (!_isAutoplay.value || isExtendingQueue) return
+        val q = _queue.value
+        if (q.isEmpty()) return
+        val ahead = if (_isShuffle.value) q.count { it.id !in shufflePlayed } else q.size - 1 - _currentIndex.value
+        if (ahead > 3) return
+        isExtendingQueue = true
+        viewModelScope.launch {
+            try {
+                val more = findMoreTracks(_queue.value)
+                if (more.isNotEmpty()) {
+                    val ids = _queue.value.map { it.id }.toSet()
+                    _queue.value = _queue.value + more.filter { it.id !in ids }
+                }
+            } finally {
+                isExtendingQueue = false
+            }
+        }
+    }
+
+    /**
+     * Find new songs: YT Music "up next" from a few different seeds, then an artist radio
+     * search, then Home recommendations. Never returns songs already in the queue.
+     */
+    private suspend fun findMoreTracks(queue: List<YuriTrack>): List<YuriTrack> {
+        val ids = queue.map { it.id }.toSet()
+        val seeds = (listOfNotNull(_currentTrack.value, queue.lastOrNull()) + queue.takeLast(12).shuffled())
+            .distinctBy { it.id }
+            .take(4)
+        for (seed in seeds) {
+            val related = runCatching { YouTubeMusicClient.getUpNextQueue(seed.id, seed.playlistId).tracks }
+                .getOrDefault(emptyList())
+                .filter { it.id !in ids }
+                .distinctBy { it.id }
+            if (related.size >= 3) return related
+        }
+        val artist = (_currentTrack.value ?: queue.lastOrNull())?.artist.orEmpty()
+        if (artist.isNotBlank()) {
+            val radio = runCatching { YouTubeMusicClient.search("$artist radio", SearchFilter.SONGS).tracks }
+                .getOrDefault(emptyList())
+                .filter { it.id !in ids }
+            if (radio.isNotEmpty()) return radio.shuffled().take(20)
+        }
+        return _homeShelves.value.flatMap { it.items }.filter { it.id !in ids }.distinctBy { it.id }.shuffled().take(20)
+    }
+
+    /** A song couldn't be loaded: skip it automatically (Spotify-style), but don't loop forever. */
+    private fun skipUnplayable(track: YuriTrack) {
+        consecutiveFailures++
+        if (consecutiveFailures >= 5) {
+            consecutiveFailures = 0
+            _errorBanner.value = "Several songs failed to load. Check your connection."
+            return
+        }
+        _errorBanner.value = "Skipped \"${track.title}\" (unavailable)"
+        viewModelScope.launch {
+            delay(1200)
+            if (_currentTrack.value?.id == track.id) playNext()
+        }
+    }
+
+    private fun recoverFromPlaybackError() {
+        val track = _currentTrack.value ?: return
+        if (errorRetryTrackId != track.id) {
+            // First error for this song: fresh stream link, continue from the same position
+            errorRetryTrackId = track.id
+            val resumeAt = mediaController?.currentPosition ?: 0L
+            viewModelScope.launch {
+                val streams = runCatching {
+                    YouTubeMusicClient.resolveStreams(track.id, _audioQuality.value, _videoQuality.value)
+                }.getOrNull()
+                val url = streams?.let {
+                    if (_playerMode.value == PlayerMode.VIDEO && it.hasVideo) it.videoUrl ?: it.audioUrl
+                    else it.audioUrl ?: it.videoUrl
+                }
+                if (url.isNullOrBlank()) skipUnplayable(track)
+                else {
+                    currentStreamResult = streams
+                    playUrlOnController(url, track, startPositionMs = resumeAt)
                 }
             }
+        } else {
+            skipUnplayable(track)
         }
     }
 
@@ -873,6 +1112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Modes & Audio Effects ---
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+        YuriMediaService.syncModes(_isShuffle.value, _repeatMode.value.ordinal)
     }
 
     fun cycleRepeatMode() {
@@ -881,10 +1121,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             RepeatMode.ALL -> RepeatMode.ONE
             RepeatMode.ONE -> RepeatMode.OFF
         }
+        YuriMediaService.syncModes(_isShuffle.value, _repeatMode.value.ordinal)
     }
 
     fun toggleAutoplay() {
         _isAutoplay.value = !_isAutoplay.value
+        store.setFlag("autoplay", _isAutoplay.value)
     }
 
     fun setPlaybackSpeed(speed: Float) {

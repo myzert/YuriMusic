@@ -29,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +48,10 @@ import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.components.BrutalistBox
 import com.yurimusic.ui.components.BrutalistChip
+import com.yurimusic.ui.components.MangaHeroBanner
+import com.yurimusic.ui.components.MangaSectionTitle
+import com.yurimusic.ui.components.LikedSongsArt
+import com.yurimusic.ui.components.NowPlayingOverlay
 import com.yurimusic.ui.components.BrutalistSticker
 import com.yurimusic.ui.components.BrutalistVisualizerBars
 import com.yurimusic.ui.components.GreenYuriVinylEmblem
@@ -67,14 +73,20 @@ fun HomeScreen(
     onOpenPlaylist: (YuriPlaylist) -> Unit,
     onOpenArtist: (YuriArtist) -> Unit,
     onToggleLike: (YuriTrack) -> Unit,
-    onTrackOptions: (YuriTrack) -> Unit
+    onTrackOptions: (YuriTrack) -> Unit,
+    dailyMixDismissedDay: Long = -1L,
+    onDismissDailyMix: () -> Unit = {},
+    showDailyMix: Boolean = true,
+    likedCount: Int = 0,
+    onOpenLiked: () -> Unit = {},
+    onTogglePlayPause: () -> Unit = {}
 ) {
     val p = LocalYuriPalette.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Clean Spotify / YT Music style Top Header
         item {
@@ -83,21 +95,23 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GreenYuriVinylEmblem(isPlaying = isPlaying)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "YuriMusic",
-                        color = p.ink,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 23.sp,
-                        letterSpacing = (-0.5).sp
-                    )
+                val greeting = remember {
+                    when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                        in 4..10 -> "Good morning"
+                        in 11..14 -> "Good afternoon"
+                        in 15..17 -> "Good evening"
+                        else -> "Good night"
+                    }
                 }
+                Text(
+                    text = greeting,
+                    color = p.ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.5).sp
+                )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BrutalistVisualizerBars(isPlaying = isPlaying)
-                    Spacer(modifier = Modifier.width(6.dp))
                     IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -113,7 +127,7 @@ fun HomeScreen(
         // Mood & Genre Pills (Spotify / YT Music top pills)
         item {
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 item {
@@ -133,6 +147,42 @@ fun HomeScreen(
             }
         }
 
+        // Daily Mix card (manga panel). Dismiss with ✕ → hidden until tomorrow.
+        item(key = "manga_hero") {
+            val heroTracks = shelves.firstOrNull()?.items.orEmpty()
+            val today = remember { java.time.LocalDate.now() }
+            val mixIsCurrent = currentTrack != null && heroTracks.any { it.id == currentTrack.id }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showDailyMix && dailyMixDismissedDay != today.toEpochDay(),
+                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+            ) {
+            MangaHeroBanner(
+                eyebrow = "Daily Mix • " + today.format(
+                    java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
+                ),
+                onDismiss = onDismissDailyMix,
+                title = "Your daily mix",
+                subtitle = if (heroTracks.isNotEmpty()) {
+                    heroTracks.take(3).joinToString(" • ") { it.artist }
+                } else {
+                    "Songs picked for your taste"
+                },
+                actionLabel = when {
+                    mixIsCurrent && isPlaying -> "❚❚  Pause"
+                    mixIsCurrent -> "▶  Resume"
+                    else -> "▶  Play mix"
+                },
+                onAction = {
+                    when {
+                        mixIsCurrent -> onTogglePlayPause()
+                        heroTracks.isNotEmpty() -> onPlayTrack(heroTracks.first(), heroTracks)
+                        else -> onRefresh()
+                    }
+                }
+            )
+            }
+        }
+
         if (isLoading && shelves.isEmpty()) {
             item {
                 Box(
@@ -145,9 +195,8 @@ fun HomeScreen(
                         CircularProgressIndicator(color = p.accent)
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "LOADING YT MUSIC...",
+                            text = "Loading…",
                             color = p.muted,
-                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )
@@ -158,24 +207,14 @@ fun HomeScreen(
 
         // Spotify-style 2-Column "Jump Back In / Quick Picks" Grid from first shelf
         val firstShelfTracks = shelves.firstOrNull()?.items.orEmpty()
-        if (firstShelfTracks.isNotEmpty()) {
+        if (firstShelfTracks.isNotEmpty() || likedCount > 0) {
             item(key = "quick_grid_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Quick Picks",
-                        color = p.ink,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 19.sp
-                    )
-                    BrutalistSticker(text = "SPOTIFY // YTM")
-                }
+                MangaSectionTitle(text = "Quick picks")
             }
             item(key = "quick_grid_body") {
-                val pairs = firstShelfTracks.take(6).chunked(2)
+                // null = the pinned "Liked Songs" tile (Spotify puts it first)
+                val tiles: List<YuriTrack?> = listOf<YuriTrack?>(null) + firstShelfTracks.take(5)
+                val pairs = tiles.chunked(2)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     pairs.forEach { rowItems ->
                         Row(
@@ -183,12 +222,23 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             rowItems.forEach { track ->
-                                QuickPickGridCard(
-                                    track = track,
-                                    isCurrent = currentTrack?.id == track.id,
-                                    onClick = { onPlayTrack(track, null) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                if (track == null) {
+                                    LikedSongsGridCard(
+                                        count = likedCount,
+                                        onClick = onOpenLiked,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    QuickPickGridCard(
+                                        track = track,
+                                        isCurrent = currentTrack?.id == track.id,
+                                        onClick = {
+                                            if (currentTrack?.id == track.id) onTogglePlayPause()
+                                            else onPlayTrack(track, null)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                             if (rowItems.size == 1) {
                                 Spacer(modifier = Modifier.weight(1f))
@@ -205,34 +255,11 @@ fun HomeScreen(
             if (displayItems.isEmpty() && shelf.playlists.isEmpty() && shelf.artists.isEmpty()) return@forEachIndexed
 
             item(key = "shelf_header_$index") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = shelf.title,
-                            color = p.ink,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 17.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (shelf.subtitle.isNotBlank()) {
-                            Text(
-                                text = shelf.subtitle,
-                                color = p.muted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    BrutalistSticker(text = shelf.badge)
-                }
+                MangaSectionTitle(
+                    text = shelf.title,
+                    subtitle = shelf.subtitle,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
 
             if (shelf.artists.isNotEmpty()) {
@@ -255,8 +282,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .size(96.dp)
                                         .clip(CircleShape)
-                                        .border(2.5.dp, p.accent, CircleShape)
-                                        .background(YuriColors.PureBlack)
+                                        .background(p.surfaceElevated)
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
@@ -334,11 +360,7 @@ private fun QuickPickGridCard(
     val p = LocalYuriPalette.current
     BrutalistBox(
         modifier = modifier,
-        backgroundColor = if (isCurrent) p.surfaceElevated else p.surface,
-        borderColor = if (isCurrent) p.accent else p.border.copy(alpha = 0.55f),
-        shadowColor = if (isCurrent) p.accent else p.shadow,
-        borderWidth = if (isCurrent) 2.dp else 1.5.dp,
-        shadowOffset = 2.5.dp,
+        backgroundColor = p.surfaceElevated,
         cornerRadius = 6.dp,
         onClick = onClick
     ) {
@@ -348,19 +370,22 @@ private fun QuickPickGridCard(
                 .height(54.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = track.highResThumbnail,
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(54.dp)
-                    .background(YuriColors.PureBlack)
-            )
+            Box(modifier = Modifier.size(54.dp)) {
+                AsyncImage(
+                    model = track.highResThumbnail,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(p.surface)
+                )
+                if (isCurrent) NowPlayingOverlay(Modifier.matchParentSize())
+            }
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = track.title,
                 color = if (isCurrent && !p.isLight) p.accent else p.ink,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
                 maxLines = 2,
@@ -373,6 +398,32 @@ private fun QuickPickGridCard(
     }
 }
 
+/** Spotify-style "Liked Songs" tile: purple→blue gradient with a white heart. */
+@Composable
+private fun LikedSongsGridCard(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val p = LocalYuriPalette.current
+    BrutalistBox(
+        modifier = modifier,
+        backgroundColor = p.surfaceElevated,
+        cornerRadius = 6.dp,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LikedSongsArt(Modifier.size(54.dp), iconSize = 22)
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Liked Songs", color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                Text("$count songs", color = p.muted, fontSize = 11.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun TrackCarouselCard(
     track: YuriTrack,
@@ -381,22 +432,18 @@ private fun TrackCarouselCard(
 ) {
     val p = LocalYuriPalette.current
     BrutalistBox(
-        modifier = Modifier.width(152.dp),
-        backgroundColor = if (isCurrent) p.surfaceElevated else p.surface,
-        borderColor = if (isCurrent) p.accent else p.border.copy(alpha = 0.7f),
-        shadowColor = p.shadow,
-        shadowOffset = 3.dp,
+        modifier = Modifier.width(144.dp),
+        backgroundColor = Color.Transparent,
         cornerRadius = 8.dp,
         onClick = onClick
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .border(1.5.dp, YuriColors.PureBlack, RoundedCornerShape(4.dp))
-                    .background(YuriColors.PureBlack)
+                    .height(144.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(p.surfaceElevated)
             ) {
                 AsyncImage(
                     model = track.highResThumbnail,
@@ -404,29 +451,13 @@ private fun TrackCarouselCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(p.accent)
-                        .border(1.5.dp, YuriColors.PureBlack, RoundedCornerShape(4.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (track.isVideo) Icons.Default.Videocam else Icons.Default.PlayArrow,
-                        contentDescription = "Play",
-                        tint = p.onAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                if (isCurrent) NowPlayingOverlay(Modifier.matchParentSize())
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = track.title,
                 color = if (isCurrent && !p.isLight) p.accent else p.ink,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -434,7 +465,7 @@ private fun TrackCarouselCard(
             Text(
                 text = track.artist,
                 color = p.muted,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -449,22 +480,18 @@ private fun PlaylistCarouselCard(
 ) {
     val p = LocalYuriPalette.current
     BrutalistBox(
-        modifier = Modifier.width(156.dp),
-        backgroundColor = p.surface,
-        borderColor = p.border.copy(alpha = 0.7f),
-        shadowColor = p.shadow,
-        shadowOffset = 3.dp,
+        modifier = Modifier.width(144.dp),
+        backgroundColor = Color.Transparent,
         cornerRadius = 8.dp,
         onClick = onClick
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .border(1.5.dp, YuriColors.PureBlack, RoundedCornerShape(4.dp))
-                    .background(YuriColors.PureBlack)
+                    .height(144.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(p.surfaceElevated)
             ) {
                 AsyncImage(
                     model = playlist.thumbnailUrl,
@@ -472,18 +499,12 @@ private fun PlaylistCarouselCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                BrutalistSticker(
-                    text = "MIX",
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                )
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = playlist.title,
                 color = p.ink,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -491,7 +512,7 @@ private fun PlaylistCarouselCard(
             Text(
                 text = playlist.subtitle.ifBlank { "YT Music Playlist" },
                 color = p.muted,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

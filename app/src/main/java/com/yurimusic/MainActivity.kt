@@ -133,13 +133,35 @@ class MainActivity : ComponentActivity() {
                 isMangaLight = isMangaLight,
                 accentColorArgb = accentColorArgb
             ) {
-                YuriMusicRoot(
-                    vm = vm,
-                    pendingLink = pendingDeepLink.value,
-                    onConsumeLink = { pendingDeepLink.value = null }
-                )
+                val isPlayingNow by vm.isPlaying.collectAsState()
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.yurimusic.ui.components.LocalIsPlaying provides isPlayingNow
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                    ) {
+                        // App loads underneath while the opening animation plays
+                        YuriMusicRoot(
+                            vm = vm,
+                            pendingLink = pendingDeepLink.value,
+                            onConsumeLink = { pendingDeepLink.value = null }
+                        )
+                        var showSplash by remember { mutableStateOf(!splashShown) }
+                        if (showSplash) {
+                            com.yurimusic.ui.screens.SplashScreen(onFinished = {
+                                splashShown = true
+                                showSplash = false
+                            })
+                        }
+                    }
+                }
             }
         }
+    }
+
+    companion object {
+        /** The opening animation plays once per app launch, not on every return from background. */
+        private var splashShown = false
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -175,6 +197,8 @@ private fun YuriMusicRoot(
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<YuriTrack?>(null) }
+    // Liked Songs / Recently played opened from Home or Library
+    var libraryCollection by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pendingLink) {
         if (!pendingLink.isNullOrBlank()) {
@@ -198,6 +222,14 @@ private fun YuriMusicRoot(
     val homeShelves by vm.homeShelves.collectAsState()
     val isHomeLoading by vm.isHomeLoading.collectAsState()
     val selectedMood by vm.selectedMood.collectAsState()
+    val dailyMixDismissedDay by vm.dailyMixDismissedDay.collectAsState()
+    val showDailyMix by vm.showDailyMix.collectAsState()
+    val artworkBackground by vm.artworkBackground.collectAsState()
+    val skipSilence by vm.skipSilence.collectAsState()
+    val pauseOnDisconnect by vm.pauseOnDisconnect.collectAsState()
+    val pauseForOtherApps by vm.pauseForOtherApps.collectAsState()
+    val keepScreenOn by vm.keepScreenOn.collectAsState()
+    val phoneEffects by vm.phoneEffects.collectAsState()
 
     val searchQuery by vm.searchQuery.collectAsState()
     val searchFilter by vm.searchFilter.collectAsState()
@@ -250,12 +282,25 @@ private fun YuriMusicRoot(
         return
     }
 
-    BackHandler(enabled = isPlayerExpanded || showSettings || openedArtist != null) {
+    val onLibraryDetail = activeTab == MainTab.PLAYLIST && (openedPlaylist != null || libraryCollection != null)
+    BackHandler(
+        enabled = isPlayerExpanded || showSettings || openedArtist != null ||
+            onLibraryDetail || activeTab != MainTab.HOME
+    ) {
         when {
             isPlayerExpanded -> isPlayerExpanded = false
             showSettings -> showSettings = false
             openedArtist != null -> vm.closeArtistProfile()
+            libraryCollection != null -> libraryCollection = null
+            openedPlaylist != null && activeTab == MainTab.PLAYLIST -> vm.closeOpenedPlaylist()
+            else -> activeTab = MainTab.HOME // like Spotify: Back goes Home before exiting
         }
+    }
+
+    // Refresh the "listening on" device name whenever the player opens or the song changes
+    var outputName by remember { mutableStateOf("") }
+    LaunchedEffect(isPlayerExpanded, currentTrack?.id, isPlaying) {
+        outputName = com.yurimusic.util.DeviceSupport.currentOutputName(context)
     }
 
     if (isPlayerExpanded && currentTrack != null) {
@@ -313,7 +358,11 @@ private fun YuriMusicRoot(
             onClearAbLoop = vm::clearAbLoop,
             onSetSleepTimer = vm::setSleepTimer,
             onToggleLike = { vm.toggleLike(track) },
-            onAddToPlaylist = { optionsTrack = track }
+            onAddToPlaylist = { optionsTrack = track },
+            artworkBackground = artworkBackground,
+            keepScreenOn = keepScreenOn,
+            onOpenDevices = { com.yurimusic.util.DeviceSupport.openOutputSwitcher(context) },
+            outputName = outputName
         )
     } else {
         Scaffold(
@@ -323,7 +372,7 @@ private fun YuriMusicRoot(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(p.surface)
+                        .background(p.background)
                 ) {
                     if (errorBanner != null) {
                         Row(
@@ -337,15 +386,13 @@ private fun YuriMusicRoot(
                             Text(
                                 text = errorBanner ?: "",
                                 color = YuriColors.PureBlack,
-                                fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             )
                             Text(
-                                text = "DISMISS",
+                                text = "Dismiss",
                                 color = YuriColors.PureBlack,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Black,
+                                fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             )
                         }
@@ -364,18 +411,12 @@ private fun YuriMusicRoot(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(p.border)
-                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(p.surface)
+                            .background(p.background.copy(alpha = 0.97f))
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(top = 6.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -393,35 +434,26 @@ private fun YuriMusicRoot(
                                         // Clicking Home/Search/Library always exits Artist Profile & Settings immediately!
                                         vm.closeArtistProfile()
                                         showSettings = false
+                                        if (tab == MainTab.PLAYLIST && activeTab == MainTab.PLAYLIST) {
+                                            libraryCollection = null
+                                            vm.closeOpenedPlaylist()
+                                        }
                                         activeTab = tab
                                     }
                                     .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (selected) p.accent else p.surface)
-                                        .border(
-                                            width = if (selected) 1.8.dp else 0.dp,
-                                            color = if (selected) YuriColors.PureBlack else p.surface,
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = tab.label,
-                                        tint = if (selected) p.onAccent else p.muted,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) (if (p.isLight) p.ink else p.accent) else p.muted,
+                                    modifier = Modifier.size(24.dp)
+                                )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = tab.label,
                                     color = if (selected) p.ink else p.muted,
-                                    fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     fontSize = 11.sp
                                 )
                             }
@@ -434,30 +466,55 @@ private fun YuriMusicRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .statusBarsPadding()
+                    // Channel header draws edge-to-edge behind the status bar (Spotify-style)
+                    .then(
+                        if (showSettings || openedArtist == null) Modifier.statusBarsPadding()
+                        else Modifier
+                    )
             ) {
                 GreenYuriMangaBackground()
 
                 val artistProfile = openedArtist
                 if (showSettings) {
                     SettingsScreen(
-                        isMangaLight = isMangaLight,
-                        accentColorArgb = accentColorArgb,
-                        useStaticCover = useStaticCover,
-                        audioQuality = audioQuality,
-                        videoQuality = videoQuality,
-                        isAutoplay = isAutoplay,
-                        onBack = { showSettings = false },
-                        onSetMangaLight = vm::setMangaLight,
-                        onSetAccentColor = vm::setAccentColorArgb,
-                        onSetStaticCover = vm::setStaticCover,
-                        onEditTaste = {
-                            showSettings = false
-                            vm.reopenOnboarding()
-                        },
-                        onSelectAudioQuality = vm::setAudioQuality,
-                        onSelectVideoQuality = vm::setVideoQuality,
-                        onToggleAutoplay = vm::toggleAutoplay
+                        state = com.yurimusic.ui.screens.SettingsState(
+                            isMangaLight = isMangaLight,
+                            accentColorArgb = accentColorArgb,
+                            useStaticCover = useStaticCover,
+                            artworkBackground = artworkBackground,
+                            showDailyMix = showDailyMix,
+                            audioQuality = audioQuality,
+                            videoQuality = videoQuality,
+                            isAutoplay = isAutoplay,
+                            skipSilence = skipSilence,
+                            pauseOnDisconnect = pauseOnDisconnect,
+                            pauseForOtherApps = pauseForOtherApps,
+                            keepScreenOn = keepScreenOn,
+                            phoneEffects = phoneEffects
+                        ),
+                        actions = com.yurimusic.ui.screens.SettingsActions(
+                            onBack = { showSettings = false },
+                            onSetMangaLight = vm::setMangaLight,
+                            onSetAccentColor = vm::setAccentColorArgb,
+                            onSetStaticCover = vm::setStaticCover,
+                            onSetArtworkBackground = vm::setArtworkBackground,
+                            onSetShowDailyMix = vm::setShowDailyMix,
+                            onEditTaste = {
+                                showSettings = false
+                                vm.reopenOnboarding()
+                            },
+                            onSelectAudioQuality = vm::setAudioQuality,
+                            onSelectVideoQuality = vm::setVideoQuality,
+                            onToggleAutoplay = vm::toggleAutoplay,
+                            onSetSkipSilence = vm::setSkipSilence,
+                            onSetPauseOnDisconnect = vm::setPauseOnDisconnect,
+                            onSetPauseForOtherApps = vm::setPauseForOtherApps,
+                            onSetKeepScreenOn = vm::setKeepScreenOn,
+                            onClearSearchHistory = vm::clearSearchHistory,
+                            onClearListeningHistory = vm::clearListeningHistory,
+                            audioSessionId = { vm.getExoPlayer()?.audioSessionId },
+                            onSetPhoneEffects = vm::setPhoneEffects
+                        )
                     )
                 } else if (artistProfile != null) {
                     ArtistProfileScreen(
@@ -474,6 +531,7 @@ private fun YuriMusicRoot(
                         onPlayTrack = { track, list -> vm.playTrack(track, list) },
                         onOpenPlaylist = { pl ->
                             vm.closeArtistProfile()
+                            libraryCollection = null
                             vm.openPlaylist(pl)
                             activeTab = MainTab.PLAYLIST
                         },
@@ -493,12 +551,23 @@ private fun YuriMusicRoot(
                             onRefresh = vm::loadHome,
                             onPlayTrack = { track, list -> vm.playTrack(track, list) },
                             onOpenPlaylist = { pl ->
+                                libraryCollection = null
                                 vm.openPlaylist(pl)
                                 activeTab = MainTab.PLAYLIST
                             },
                             onOpenArtist = { art -> vm.openArtistProfile(art.name, art.browseId) },
                             onToggleLike = vm::toggleLike,
-                            onTrackOptions = { optionsTrack = it }
+                            onTrackOptions = { optionsTrack = it },
+                            dailyMixDismissedDay = dailyMixDismissedDay,
+                            onDismissDailyMix = vm::dismissDailyMix,
+                            showDailyMix = showDailyMix,
+                            likedCount = likedTracks.size,
+                            onOpenLiked = {
+                                vm.closeOpenedPlaylist()
+                                libraryCollection = com.yurimusic.ui.screens.COLLECTION_LIKED
+                                activeTab = MainTab.PLAYLIST
+                            },
+                            onTogglePlayPause = vm::togglePlayPause
                         )
 
                         MainTab.SEARCH -> SearchScreen(
@@ -515,12 +584,16 @@ private fun YuriMusicRoot(
                             onSelectFilter = vm::setSearchFilter,
                             onPlayTrack = { track -> vm.playTrack(track) },
                             onOpenPlaylist = { pl ->
+                                libraryCollection = null
                                 vm.openPlaylist(pl)
                                 activeTab = MainTab.PLAYLIST
                             },
                             onOpenArtist = { art -> vm.openArtistProfile(art.name, art.browseId) },
                             onToggleLike = vm::toggleLike,
-                            onTrackOptions = { optionsTrack = it }
+                            onTrackOptions = { optionsTrack = it },
+                            isPlaying = isPlaying,
+                            onRemoveHistory = vm::removeSearchHistoryItem,
+                            onClearHistory = vm::clearSearchHistory
                         )
 
                         MainTab.PLAYLIST -> PlaylistScreen(
@@ -537,11 +610,18 @@ private fun YuriMusicRoot(
                             onImportPlaylistUrl = vm::importPlaylistFromUrl,
                             onDeletePlaylist = vm::deletePlaylist,
                             onOpenSettings = { showSettings = true },
-                            onOpenPlaylist = vm::openPlaylist,
+                            onOpenPlaylist = {
+                                libraryCollection = null
+                                vm.openPlaylist(it)
+                            },
                             onClosePlaylist = vm::closeOpenedPlaylist,
                             onPlayTrack = { track, list -> vm.playTrack(track, list) },
                             onToggleLike = vm::toggleLike,
-                            onTrackOptions = { optionsTrack = it }
+                            onTrackOptions = { optionsTrack = it },
+                            isPlaying = isPlaying,
+                            onTogglePlayPause = vm::togglePlayPause,
+                            openCollection = libraryCollection,
+                            onOpenCollection = { libraryCollection = it }
                         )
                     }
                 }
@@ -558,22 +638,22 @@ private fun YuriMusicRoot(
                 Text(
                     text = track.title,
                     color = p.ink,
-                    fontWeight = FontWeight.Black,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionRow(icon = Icons.Default.Queue, label = "PLAY NEXT IN QUEUE") {
+                    OptionRow(icon = Icons.Default.Queue, label = "Play next") {
                         vm.playNextInQueue(track)
                         optionsTrack = null
                     }
-                    OptionRow(icon = Icons.Default.PlaylistAdd, label = "ADD TO QUEUE") {
+                    OptionRow(icon = Icons.Default.PlaylistAdd, label = "Add to queue") {
                         vm.addToQueue(track)
                         optionsTrack = null
                     }
-                    OptionRow(icon = Icons.Default.Share, label = "SHARE LINK (WA / APPS)") {
+                    OptionRow(icon = Icons.Default.Share, label = "Share") {
                         val shareUrl = "https://music.youtube.com/watch?v=${track.id}"
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -587,9 +667,8 @@ private fun YuriMusicRoot(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "ADD TO MIXTAPE:",
+                        text = "Add to playlist",
                         color = p.muted,
-                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
                     )
@@ -603,7 +682,7 @@ private fun YuriMusicRoot(
             },
             confirmButton = {
                 TextButton(onClick = { optionsTrack = null }) {
-                    Text("CLOSE", color = p.accent, fontWeight = FontWeight.Black)
+                    Text("Close", color = p.ink, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -617,30 +696,24 @@ private fun OptionRow(
     onClick: () -> Unit
 ) {
     val p = LocalYuriPalette.current
-    BrutalistBox(
-        backgroundColor = p.surfaceElevated,
-        borderColor = p.border.copy(alpha = 0.6f),
-        shadowOffset = 2.dp,
-        onClick = onClick
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = label,
-                color = p.ink,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(icon, contentDescription = null, tint = p.muted, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            color = p.ink,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -656,82 +729,88 @@ private fun MiniPlayerBar(
     onNext: () -> Unit
 ) {
     val p = LocalYuriPalette.current
+    val progress = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    val cardColor = com.yurimusic.ui.components.rememberArtworkColor(
+        url = track.highResThumbnail,
+        fallback = p.surfaceElevated,
+        isLight = p.isLight
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(cardColor)
+            .clickable { onExpand() }
     ) {
-        BrutalistBox(
-            backgroundColor = p.surfaceElevated,
-            borderColor = p.border,
-            shadowColor = p.shadow,
-            borderWidth = 2.dp,
-            shadowOffset = 3.dp,
-            cornerRadius = 8.dp,
-            onClick = onExpand
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(4.dp))
                 ) {
                     AsyncImage(
                         model = track.highResThumbnail,
                         contentDescription = track.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(1.5.dp, YuriColors.PureBlack, RoundedCornerShape(4.dp))
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            BrutalistSticker(text = modeLabel, modifier = Modifier.padding(end = 6.dp))
-                            Text(
-                                text = track.title,
-                                color = p.ink,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = track.artist,
-                            color = p.muted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = p.ink
-                        )
-                    }
-                    IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next",
-                            tint = p.ink
-                        )
+                    if (isPlaying) {
+                        com.yurimusic.ui.components.NowPlayingOverlay(Modifier.matchParentSize())
                     }
                 }
-                val progress = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = p.accent,
-                    trackColor = p.border.copy(alpha = 0.2f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        color = p.ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (modeLabel.isNotBlank()) "${track.artist} • $modeLabel" else track.artist,
+                        color = p.muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        tint = p.ink,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = "Next",
+                        tint = p.ink,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
+            LinearProgressIndicator(
+                progress = { progress },
+                color = if (p.isLight) p.ink else p.accent,
+                trackColor = p.ink.copy(alpha = 0.15f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+            )
+            Spacer(modifier = Modifier.height(2.dp))
         }
     }
 }

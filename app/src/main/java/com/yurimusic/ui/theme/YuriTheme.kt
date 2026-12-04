@@ -32,6 +32,8 @@ data class YuriPalette(
 
 object AccentColorPresets {
     val presets: List<Pair<String, Long>> = listOf(
+        "Manga Lime" to 0xFFA6FA04,
+        "Classic Green" to 0xFF1ED760,
         "Acid Lime" to 0xFF8AE800,
         "Electric Blue" to 0xFF00B4FF,
         "Cyber Pink" to 0xFFFF2E93,
@@ -49,39 +51,41 @@ fun buildYuriPalette(isLight: Boolean, accentArgb: Long): YuriPalette {
     return if (isLight) {
         YuriPalette(
             isLight = true,
-            background = Color(0xFFF8F9FA),
-            surface = Color(0xFFFFFFFF),
-            surfaceElevated = accent.copy(alpha = 0.16f),
+            // "Manga paper": clean white page, black ink, lime highlighter
+            background = Color(0xFFFCFCF8),
+            surface = Color(0xFFF2F3EC),
+            surfaceElevated = Color(0xFFE6E8DE),
             accent = accent,
             accentBright = accent,
             onAccent = onAccent,
-            ink = Color(0xFF0D0D0D),
-            muted = Color(0xFF6E6E73),
-            border = Color(0xFF0D0D0D),
-            shadow = Color(0xFF0D0D0D),
-            halftoneDot = Color(0xFF0D0D0D).copy(alpha = 0.06f),
-            alertRed = Color(0xFFE52547)
+            ink = Color(0xFF111111),
+            muted = Color(0xFF63665C),
+            border = Color(0xFFD9DBD0),
+            shadow = Color.Transparent,
+            halftoneDot = Color(0xFF111111).copy(alpha = 0.07f),
+            alertRed = Color(0xFFE22134)
         )
     } else {
+        // Calm, Spotify-like dark layers with a faint ink-green tint (manga screentone at night).
         YuriPalette(
             isLight = false,
-            background = Color(0xFF0D0D0D),
-            surface = Color(0xFF151815),
-            surfaceElevated = Color(0xFF1E221D),
+            background = Color(0xFF101110),
+            surface = Color(0xFF181A17),
+            surfaceElevated = Color(0xFF262923),
             accent = accent,
             accentBright = accent,
             onAccent = onAccent,
-            ink = Color(0xFFF8F9FA),
-            muted = Color(0xFF8E8E93),
-            border = accent,
-            shadow = Color(0xFF000000),
-            halftoneDot = accent.copy(alpha = 0.08f),
-            alertRed = Color(0xFFFF3B5C)
+            ink = Color(0xFFFFFFFF),
+            muted = Color(0xFFADB1A6),
+            border = Color(0xFF2E312B),
+            shadow = Color.Transparent,
+            halftoneDot = accent.copy(alpha = 0.10f),
+            alertRed = Color(0xFFF15E6C)
         )
     }
 }
 
-val DarkAcidPalette = buildYuriPalette(isLight = false, accentArgb = 0xFF8AE800)
+val DarkAcidPalette = buildYuriPalette(isLight = false, accentArgb = 0xFFA6FA04)
 
 val LocalYuriPalette = staticCompositionLocalOf { DarkAcidPalette }
 
@@ -103,7 +107,7 @@ object YuriColors {
 val YuriTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Black,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         letterSpacing = (-0.5).sp
     ),
@@ -123,7 +127,7 @@ val YuriTypography = Typography(
         fontSize = 13.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 10.sp,
         letterSpacing = 0.8.sp
@@ -133,7 +137,7 @@ val YuriTypography = Typography(
 @Composable
 fun YuriMusicTheme(
     isMangaLight: Boolean = false,
-    accentColorArgb: Long = 0xFF8AE800,
+    accentColorArgb: Long = 0xFFA6FA04,
     content: @Composable () -> Unit
 ) {
     val palette = buildYuriPalette(isLight = isMangaLight, accentArgb = accentColorArgb)

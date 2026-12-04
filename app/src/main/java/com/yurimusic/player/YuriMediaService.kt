@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -19,10 +20,15 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.yurimusic.MainActivity
+import com.yurimusic.R
 
 class YuriMediaService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+
+    // Current notification button state, so toggling one never resets the other.
+    private var shuffleOn = false
+    private var repeatMode = 0 // 0 = off, 1 = all, 2 = one
 
     interface NotificationActionDelegate {
         fun onNotificationNext()
@@ -41,11 +47,77 @@ class YuriMediaService : MediaSessionService() {
 
         @Volatile
         var actionDelegate: NotificationActionDelegate? = null
+
+        @Volatile
+        private var instance: YuriMediaService? = null
+
+        /** Turn phone sound effects (vivo DeepField, Dolby, Dirac…) on/off for our audio. */
+        fun setPhoneEffectsEnabled(enabled: Boolean) {
+            val service = instance ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                service.phoneEffectsEnabled = enabled
+                if (enabled) service.openEffectSession(sharedPlayer?.audioSessionId ?: 0)
+                else service.closeEffectSession()
+            }
+        }
+
+        /** Called by the app when shuffle/repeat change in-app, so the notification stays in sync. */
+        fun syncModes(isShuffle: Boolean, repeatMode: Int) {
+            val service = instance ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                service.shuffleOn = isShuffle
+                service.repeatMode = repeatMode
+                service.refreshCustomLayout()
+            }
+        }
+    }
+
+    // --- System audio effects (vivo DeepField, Dolby Atmos, Dirac, Samsung SoundAlive…) ---
+    // Android only lets the phone's effect engine attach to an app's audio when the app
+    // announces its audio session. Spotify does this; without it DeepField can't apply.
+    private var phoneEffectsEnabled = true
+    private var openSessionId = 0
+
+    private fun openEffectSession(sessionId: Int) {
+        if (!phoneEffectsEnabled || sessionId <= 0 || sessionId == openSessionId) return
+        closeEffectSession()
+        sendBroadcast(
+            Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                .putExtra(
+                    android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE,
+                    android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC
+                )
+        )
+        openSessionId = sessionId
+    }
+
+    private fun closeEffectSession() {
+        if (openSessionId <= 0) return
+        sendBroadcast(
+            Intent(android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, openSessionId)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+        )
+        openSessionId = 0
+    }
+
+    private fun refreshCustomLayout() {
+        mediaSession?.setCustomLayout(
+            ImmutableList.of(buildShuffleButton(shuffleOn), buildRepeatButton(repeatMode))
+        )
     }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        instance = this
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).build().apply {
+                setSmallIcon(R.drawable.ic_notif_small)
+            }
+        )
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -57,6 +129,14 @@ class YuriMediaService : MediaSessionService() {
             .build()
 
         sharedPlayer = exoPlayer
+
+        phoneEffectsEnabled = com.yurimusic.data.local.LocalLibraryStore(this).getFlag("phone_effects", true)
+        openEffectSession(exoPlayer.audioSessionId)
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                openEffectSession(audioSessionId)
+            }
+        })
 
         val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun getAvailableCommands(): Player.Commands {
@@ -105,8 +185,8 @@ class YuriMediaService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val shuffleBtn = buildShuffleButton(isOn = false)
-        val repeatBtn = buildRepeatButton(mode = 0)
+        val shuffleBtn = buildShuffleButton(isOn = shuffleOn)
+        val repeatBtn = buildRepeatButton(mode = repeatMode)
 
         val callback = object : MediaSession.Callback {
             override fun onConnect(
@@ -137,22 +217,12 @@ class YuriMediaService : MediaSessionService() {
             ): ListenableFuture<SessionResult> {
                 when (customCommand.customAction) {
                     ACTION_SHUFFLE -> {
-                        val isOn = actionDelegate?.onNotificationToggleShuffle() ?: false
-                        session.setCustomLayout(
-                            ImmutableList.of(
-                                buildShuffleButton(isOn),
-                                buildRepeatButton(0)
-                            )
-                        )
+                        shuffleOn = actionDelegate?.onNotificationToggleShuffle() ?: !shuffleOn
+                        refreshCustomLayout()
                     }
                     ACTION_REPEAT -> {
-                        val mode = actionDelegate?.onNotificationCycleRepeat() ?: 0
-                        session.setCustomLayout(
-                            ImmutableList.of(
-                                buildShuffleButton(false),
-                                buildRepeatButton(mode)
-                            )
-                        )
+                        repeatMode = actionDelegate?.onNotificationCycleRepeat() ?: ((repeatMode + 1) % 3)
+                        refreshCustomLayout()
                     }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -169,8 +239,8 @@ class YuriMediaService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     private fun buildShuffleButton(isOn: Boolean): CommandButton {
         return CommandButton.Builder()
-            .setDisplayName(if (isOn) "Shuffle ON" else "Shuffle")
-            .setIconResId(android.R.drawable.ic_menu_sort_by_size)
+            .setDisplayName(if (isOn) "Shuffle on" else "Shuffle off")
+            .setIconResId(if (isOn) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle)
             .setSessionCommand(SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY))
             .build()
     }
@@ -178,13 +248,18 @@ class YuriMediaService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     private fun buildRepeatButton(mode: Int): CommandButton {
         val label = when (mode) {
-            1 -> "Repeat All"
-            2 -> "Repeat 1"
-            else -> "Repeat"
+            1 -> "Repeat all"
+            2 -> "Repeat one"
+            else -> "Repeat off"
+        }
+        val icon = when (mode) {
+            1 -> R.drawable.ic_notif_repeat_on
+            2 -> R.drawable.ic_notif_repeat_one_on
+            else -> R.drawable.ic_notif_repeat
         }
         return CommandButton.Builder()
             .setDisplayName(label)
-            .setIconResId(android.R.drawable.ic_menu_rotate)
+            .setIconResId(icon)
             .setSessionCommand(SessionCommand(ACTION_REPEAT, Bundle.EMPTY))
             .build()
     }
@@ -201,6 +276,8 @@ class YuriMediaService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        closeEffectSession()
+        instance = null
         actionDelegate = null
         mediaSession?.run {
             player.release()

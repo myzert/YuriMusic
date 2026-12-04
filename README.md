@@ -1,17 +1,21 @@
 <div align="center">
 
+<img src="app/src/main/res/drawable-nodpi/art_manga_duo.webp" alt="YuriMusic" width="220" />
+
 # YuriMusic
 
-**An open-source Android music & music-video player powered by YouTube Music InnerTube & Media3 ExoPlayer, styled with a Neo-Brutalist Manga Zine aesthetic.**
+**A clean, open-source Android music player for YouTube Music, built with Jetpack Compose and Media3.**
 
-*Inspired by "Kininatteru Hito ga Otoko ja Nakatta" (Green Yuri).*
+Manga black & white with a lime accent, inspired by *The Guy She Was Interested in Wasn't a Guy at All*.
 
 [![Build](https://github.com/myzert/YuriMusic/actions/workflows/ci.yml/badge.svg)](https://github.com/myzert/YuriMusic/actions/workflows/ci.yml)
 [![Release](https://github.com/myzert/YuriMusic/actions/workflows/release.yml/badge.svg)](https://github.com/myzert/YuriMusic/actions/workflows/release.yml)
-[![Latest Release](https://img.shields.io/github/v/release/myzert/YuriMusic?color=8AE800&label=Release)](https://github.com/myzert/YuriMusic/releases/latest)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-8AE800.svg)](./LICENSE)
-[![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-8AE800.svg)](https://developer.android.com)
+[![Latest release](https://img.shields.io/github/v/release/myzert/YuriMusic?color=A6FA04&label=release)](https://github.com/myzert/YuriMusic/releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-A6FA04.svg)](./LICENSE)
+[![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029)-A6FA04.svg)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.22-7F52FF.svg)](https://kotlinlang.org)
+
+[Download](https://github.com/myzert/YuriMusic/releases/latest) · [Features](#features) · [Build from source](#building-from-source) · [Contributing](#contributing)
 
 </div>
 
@@ -19,106 +23,109 @@
 
 ## Overview
 
-**YuriMusic** is a native Android application built with **Jetpack Compose** and **Media3 ExoPlayer** that delivers ad-free YouTube Music streaming, seamless music video switching, real-time synced & translated lyrics, playlist importing, and deep visual customization in a bold Neo-Brutalist Manga Zine UI.
-
----
+YuriMusic streams music and music videos from YouTube Music without ads, with a familiar, Spotify-style interface: a personalised home, fast search, a full-screen player with synced lyrics, a library with Liked Songs, and a home-screen widget. Playback runs in the background through a Media3 `MediaSessionService`, so it works with the notification, the lock screen, Bluetooth controls and Android Auto-style media controls.
 
 ## Features
 
-### YouTube Music Engine
-- **Personalized Home Feed**: **For You**, **Quick Picks**, **Official Artist Channels**, and **Mood Mixes**.
-- **Smart Queue & Autoplay**: Official YouTube Music **Up Next / Autoplay Radio** (`RDAMVM`) queue algorithm.
-- **Universal Search**: Search across **All, Songs, Videos, Artists, Playlists, and Albums** with live suggestions.
-- **Official Artist Channels**: Full artist profile pages featuring backdrop banner, subscriber count, **All Songs**, **Music Videos**, and **Albums**.
+### Discover
+- **Home feed**: time-of-day greeting, mood chips, Quick picks, shelves from YouTube Music and a **Daily Mix** card you can dismiss for the day.
+- **Search**: one-word or full queries with live suggestions, a **Top result** card, and filters for Songs, Videos, Artists, Albums and Playlists. Browse-all genre tiles and recent searches.
+- **Artist pages**: full-bleed header, Follow, Popular songs (expandable), music videos, discography and about.
 
-### Audio & Music Video Playback
-- **Seamless `MUSIC | VIDEO` Switcher**: Automatically appears when a Music Video is available, with Fullscreen Video mode.
-- **3D Spinning Vinyl Disc**: Animated turntable with pivoting tonearm or **Static Album Cover** (configurable in Settings).
-- **Quality Controls**: Configurable **Audio Quality** (`High`, `Medium`, `Data Saver`) and **Video Quality** (`1080p`, `720p`, `480p`, `360p`).
-- **Audio Effects & Utilities**: **Nightcore / Slowed+Reverb** pitch & speed controls, **A-B Loop**, **5-Band Equalizer + Bass Boost**, and **Sleep Timer**.
+### Listen
+- **Full player**: cover-colour background, seek bar, shuffle / repeat, heart, device output picker and a song ↔ music-video switch.
+- **Endless playback**: with Autoplay on, the queue keeps refilling with related songs, unavailable songs are skipped automatically and expired streams resume where they stopped.
+- **Synced lyrics**: Spotify-style lyrics card with tap-to-seek and auto-scroll, a karaoke mode, plus Romaji and translation into ten languages.
+- **Audio tools**: 5-band equaliser with bass boost, Nightcore / Slowed + Reverb, A-B loop, sleep timer, skip silence, audio and video quality settings.
+- **Phone audio effects**: opens an audio-effect session so system effects such as **vivo DeepField** and Dolby Atmos can apply.
 
-### Synced Lyrics & Multi-Language Translation
-- **Two Synced Modes**:
-  - **Per Minute**: Timestamped lyrics list with Tap-to-Seek.
-  - **Karaoke**: Animated live-singing focus with progress bar.
-- **In-Place Translate & Romaji**: Full Kanji + Kana **Romaji** conversion and multi-language translation (**ID, EN, JA, KO, ES, ZH, FR, DE, AR, TH**).
+### Library
+- **Your Library**: Liked Songs, Recently played and your playlists in one place, with filters.
+- **Playlists**: create, rename, set a cover, search inside, shuffle and delete with confirmation.
+- **Import**: bring playlists from YouTube, YouTube Music, Spotify and Deezer links; share-sheet and deep-link support.
 
-### Playlists, Importer & Deep Links
-- **Cross-Platform Importer**: Import playlists from **YouTube, YouTube Music, Spotify, and Deezer** (up to 8,000 tracks).
-- **Custom Playlists**: Custom cover image (Gallery or URL), in-playlist search filter, and Shuffle Play.
-- **Deep Link & Share Sheet**: Open YouTube, YouTube Music, Spotify, and Deezer links directly in YuriMusic.
+### Personalise
+- Dark mode and a light "manga paper" mode, preset or custom (`#RRGGBB`) accent colours, alternate launcher icons, optional vinyl cover.
+- **Home-screen widget** with cover art, title, artist and previous / play-pause / next controls; it remembers the last song after a reboot.
+- Background-playback helper for phones with aggressive battery savers (vivo, Xiaomi and others).
 
-### Customization & Home Widget
-- **Theme Modes**: **Dark Mode** & **Light Manga Zine Mode** with **100% Custom Accent Color** (presets or custom `#RRGGBB` hex).
-- **Launcher Icon Switcher**: Switch between app launcher icons directly from Settings.
-- **Android Home Screen Widget**: Quick Play/Pause, Next, and Previous controls right from your home screen.
+## Tech stack
 
----
-
-## Tech Stack
-
-| Category | Technology |
+| Area | Technology |
 | :--- | :--- |
-| **Language** | Kotlin 1.9.22 (JVM 17) |
-| **UI Framework** | Jetpack Compose + Material 3 |
-| **Media Engine** | AndroidX Media3 (ExoPlayer, UI, MediaSession) |
-| **Stream Extraction** | NewPipeExtractor (`v0.27.1`) |
-| **Networking & Images** | OkHttp `4.12.0`, Coil Compose `2.6.0` |
-| **Min / Target SDK** | Android 10 (API 29) / Android 16 (API 36) |
+| Language | Kotlin 1.9.22, JVM 17 |
+| UI | Jetpack Compose (BOM 2024.02.02), Material 3 |
+| Playback | AndroidX Media3 1.3.1: ExoPlayer, MediaSession |
+| Data source | YouTube Music InnerTube API, NewPipeExtractor v0.27.1 |
+| Networking & images | OkHttp 4.12.0, Coil 2.6.0 |
+| SDK | min 29 (Android 10), target / compile 36 |
 
----
-
-## Project Structure
+## Project structure
 
 ```text
 app/src/main/java/com/yurimusic/
-├── MainActivity.kt
-├── YuriMusicApp.kt
+├── MainActivity.kt          # Navigation, mini player, splash
 ├── data/
-│   ├── api/            # YouTube Music InnerTube, NewPipeDownloader, Lyrics & Playlist Importer
-│   ├── local/          # LocalLibraryStore
-│   └── model/          # Data models
-├── player/             # YuriMediaService (Media3 background playback)
+│   ├── api/                 # InnerTube client, stream resolver, lyrics & playlist importer
+│   ├── local/               # LocalLibraryStore (SharedPreferences)
+│   └── model/               # Data models
+├── player/                  # YuriMediaService: background playback, notification, audio effects
 ├── ui/
-│   ├── components/     # Neo-Brutalist UI components
-│   ├── screens/        # Home, Search, Playlist, ArtistProfile, FullPlayer, Settings, Onboarding
-│   ├── theme/          # YuriTheme
-│   └── viewmodel/      # MainViewModel
-└── widget/             # YuriMusicWidgetProvider (Home screen widget)
+│   ├── components/          # Shared Compose components, artwork colour extraction
+│   ├── screens/             # Home, Search, Library, Artist, Player, Settings, Onboarding, Splash
+│   ├── theme/               # Colours, typography, palettes
+│   └── viewmodel/           # MainViewModel
+├── util/                    # Device helpers (output switcher, battery, equaliser)
+└── widget/                  # Home-screen widget
 ```
 
----
+## Building from source
 
-## Building from Source
-
-### Prerequisites
-- **JDK 17**
-- **Android SDK** (API 36)
-
-### Local Build
+**Requirements:** JDK 17 and the Android SDK (API 36).
 
 ```bash
-# Clone the repository
 git clone https://github.com/myzert/YuriMusic.git
 cd YuriMusic
 
-# Build Debug APK
-./gradlew assembleDebug
-
-# Build Release APK (unsigned unless release.properties is configured)
-./gradlew assembleRelease
+./gradlew assembleDebug      # debug APK
+./gradlew assembleRelease    # release APK (signed if release.properties is present)
 ```
 
-### Automated Releases (GitHub Actions)
+APKs are written to `app/build/outputs/apk/`.
 
-This repository includes automated CI and Release workflows:
-- **CI (`.github/workflows/ci.yml`)**: Runs `./gradlew assembleDebug` on every push and pull request to `main`.
-- **Auto Release (`.github/workflows/release.yml`)**: Automatically builds the Release APK and publishes a GitHub Release whenever a version tag (e.g., `v1.0.0`) is pushed or triggered manually via **Actions → Build & Release APK → Run workflow**.
+### Release signing
 
-> **Optional Signing Secrets**: To sign release APKs in GitHub Actions, add `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions**. If omitted, the workflow falls back to building an unsigned release APK alongside the debug APK.
+Signing details are read from `release.properties` and a keystore, both of which are git-ignored and must never be committed.
 
----
+### Continuous integration
+
+| Workflow | Trigger | Result |
+| :--- | :--- | :--- |
+| [`ci.yml`](.github/workflows/ci.yml) | Push or pull request to `main` | Builds a debug APK |
+| [`release.yml`](.github/workflows/release.yml) | A `v*` tag, or run manually | Builds the release APK and publishes a GitHub Release |
+
+To sign APKs in GitHub Actions, add these repository secrets under **Settings → Secrets and variables → Actions**: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Without them the workflow builds an unsigned release APK.
+
+To publish a release:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+## Contributing
+
+Issues and pull requests are welcome.
+
+1. Fork the repository and create a branch from `main`.
+2. Keep changes focused and follow the existing Kotlin / Compose style.
+3. Make sure `./gradlew assembleDebug` passes.
+4. Open a pull request describing what changed and why, with screenshots for UI changes.
+
+## Disclaimer
+
+YuriMusic is an independent project. It is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify or Deezer. All trademarks belong to their owners. Use it in line with the terms of the services you access, and support artists by using official platforms.
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](./LICENSE) file for details.
+Released under the [GNU General Public License v3.0](./LICENSE).

@@ -802,28 +802,56 @@ object YouTubeMusicClient {
                 }
             }
 
-            val shelf = section.optJSONObject("musicShelfRenderer") ?: continue
-            val contents = shelf.optJSONArray("contents") ?: continue
+            // YouTube Music now returns results in three shapes:
+            //  - musicShelfRenderer   (old: "Songs", "Videos"… lists)
+            //  - itemSectionRenderer  (new: ~25 sections with ONE item each)
+            //  - musicCardShelfRenderer.contents (the top-result card's own songs)
+            // Reading only musicShelfRenderer made one-word searches show a single result.
+            val contents = section.optJSONObject("musicShelfRenderer")?.optJSONArray("contents")
+                ?: section.optJSONObject("itemSectionRenderer")?.optJSONArray("contents")
+                ?: card?.optJSONArray("contents")
+                ?: continue
             for (j in 0 until contents.length()) {
                 val renderer = contents.optJSONObject(j)
                     ?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
-                val browseId = renderer.optJSONObject("navigationEndpoint")
+                val browseEndpoint = renderer.optJSONObject("navigationEndpoint")
                     ?.optJSONObject("browseEndpoint")
-                    ?.optString("browseId")
+                val browseId = browseEndpoint?.optString("browseId")
+                val pageType = browseEndpoint?.optJSONObject("browseEndpointContextSupportedConfigs")
+                    ?.optJSONObject("browseEndpointContextMusicConfig")
+                    ?.optString("pageType")
+                    .orEmpty()
 
-                if (!browseId.isNullOrBlank() &&
-                    (filter == SearchFilter.ARTISTS || browseId.startsWith("UC"))
-                ) {
-                    parseArtistFromResponsiveItem(renderer, browseId)?.let { artists.add(it) }
-                } else if (!browseId.isNullOrBlank() &&
-                    (filter == SearchFilter.PLAYLISTS || filter == SearchFilter.ALBUMS ||
-                        browseId.startsWith("VL") || browseId.startsWith("MPRE"))
-                ) {
-                    parsePlaylistFromResponsiveItem(renderer, browseId)?.let { playlists.add(it) }
-                } else {
-                    parseResponsiveListItem(renderer, forceVideo = filter == SearchFilter.VIDEOS)?.let {
-                        tracks.add(it)
-                    }
+                when {
+                    // Podcasts / shows: not music, skip
+                    pageType.contains("PODCAST") || browseId?.startsWith("MPSP") == true -> Unit
+
+                    !browseId.isNullOrBlank() && (
+                        pageType == "MUSIC_PAGE_TYPE_ARTIST" ||
+                            pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
+                            filter == SearchFilter.ARTISTS ||
+                            (pageType.isBlank() && browseId.startsWith("UC"))
+                        ) -> parseArtistFromResponsiveItem(renderer, browseId)?.let { artists.add(it) }
+
+                    !browseId.isNullOrBlank() && (
+                        pageType == "MUSIC_PAGE_TYPE_ALBUM" ||
+                            pageType == "MUSIC_PAGE_TYPE_PLAYLIST" ||
+                            filter == SearchFilter.PLAYLISTS || filter == SearchFilter.ALBUMS ||
+                            browseId.startsWith("VL") || browseId.startsWith("MPRE")
+                        ) -> parsePlaylistFromResponsiveItem(renderer, browseId)?.let { playlists.add(it) }
+
+                    browseId.isNullOrBlank() ->
+                        parseResponsiveListItem(renderer, forceVideo = filter == SearchFilter.VIDEOS)
+                            ?.let { t ->
+                                // Songs inside the artist "top result" card omit the artist name
+                                val cardArtist = card?.let { extractRunsText(it.optJSONObject("title")) }
+                                val missingArtist = t.artist.startsWith("Song") || t.artist.startsWith("Video") ||
+                                    t.artist.matches(Regex("\\d+:\\d{2}.*"))
+                                tracks.add(
+                                    if (cardArtist != null && cardArtist.isNotBlank() && missingArtist) t.copy(artist = cardArtist)
+                                    else t
+                                )
+                            }
                 }
             }
         }
@@ -922,6 +950,7 @@ object YouTubeMusicClient {
                 ?.optJSONObject("text")
         )
         val parts = metaText.split("•").map { it.trim() }.filter { it.isNotBlank() }
+        if (parts.firstOrNull()?.equals("Episode", ignoreCase = true) == true) return null
         val durationPart = parts.lastOrNull { it.matches(Regex("\\d+:\\d{2}(:\\d{2})?")) } ?: ""
         val artistPart = parts.firstOrNull {
             !it.equals("Song", ignoreCase = true) &&

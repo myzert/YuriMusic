@@ -11,7 +11,7 @@ Manga black & white with a lime accent, inspired by *The Guy She Was Interested 
 [![Build](https://github.com/myzert/YuriMusic/actions/workflows/ci.yml/badge.svg)](https://github.com/myzert/YuriMusic/actions/workflows/ci.yml)
 [![Release](https://github.com/myzert/YuriMusic/actions/workflows/release.yml/badge.svg)](https://github.com/myzert/YuriMusic/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/myzert/YuriMusic?color=A6FA04&label=release)](https://github.com/myzert/YuriMusic/releases/latest)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-A6FA04.svg)](./LICENSE)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-A6FA04.svg)](./LICENSE)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029)-A6FA04.svg)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.22-7F52FF.svg)](https://kotlinlang.org)
 
@@ -128,4 +128,21 @@ YuriMusic is an independent project. It is not affiliated with, endorsed by or s
 
 ## License
 
-Released under the [GNU General Public License v3.0](./LICENSE).
+```text
+YuriMusic
+Copyright (C) 2026 myzert
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+```
+
+YuriMusic is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`); the full text is in [LICENSE](./LICENSE). In short: you may use, study, modify and share this app, but any distributed version, including forks and modified APKs, must also be released under GPL-3.0 with its source code available.
+
+YuriMusic uses [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), which is licensed under GPL-3.0.

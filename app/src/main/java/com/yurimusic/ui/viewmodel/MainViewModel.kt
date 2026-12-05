@@ -297,6 +297,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var bassBoost: BassBoost? = null
     private var playJob: Job? = null
 
+    /** True while we look up the next song's stream (before the player has anything to load). */
+    @Volatile private var resolvingStream = false
+
+    /**
+     * Spinner = "we're finding the stream" OR "the player is really buffering".
+     * Recomputed from the player's live state (also by the progress ticker), so it can never
+     * stay stuck when the player skips the BUFFERING → READY callbacks on a quick song change.
+     */
+    private fun refreshBuffering() {
+        val c = mediaController
+        val playerBuffering = c != null && c.playWhenReady && c.playbackState == Player.STATE_BUFFERING
+        val value = resolvingStream || playerBuffering
+        if (_isBuffering.value != value) _isBuffering.value = value
+    }
+
     // --- Endless playback helpers ---
     private val shufflePlayed = mutableSetOf<String>()
     private var isExtendingQueue = false
@@ -506,13 +521,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 syncPlayingState()
                 controller.addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) = syncPlayingState()
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        syncPlayingState()
+                        refreshBuffering()
+                    }
 
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = syncPlayingState()
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         syncPlayingState()
-                        _isBuffering.value = playbackState == Player.STATE_BUFFERING
+                        refreshBuffering()
                         if (playbackState == Player.STATE_READY) {
                             val d = controller.duration
                             if (d > 0) _durationMs.value = d
@@ -539,6 +557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (true) {
                 delay(400)
+                refreshBuffering() // self-heal if a state callback was missed
                 val player = mediaController
                 if (player != null && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
@@ -943,7 +962,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         playJob?.cancel()
         _currentTrack.value = track
+        resolvingStream = true
         _isBuffering.value = true
+        // Like Spotify: the old song stops right away instead of playing on while the new one loads.
+        mediaController?.pause()
         _positionMs.value = 0L
         _durationMs.value = track.durationSeconds * 1000L
         _syncedLyrics.value = emptyList()
@@ -979,6 +1001,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 videoQuality = _videoQuality.value
             )
             if (streams == null) {
+                resolvingStream = false
                 _isBuffering.value = false
                 skipUnplayable(track)
                 return@launch
@@ -999,6 +1022,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (urlToPlay.isNullOrBlank()) {
+                resolvingStream = false
                 _isBuffering.value = false
                 skipUnplayable(track)
                 return@launch
@@ -1009,7 +1033,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun playUrlOnController(url: String, track: YuriTrack, startPositionMs: Long) {
-        val controller = mediaController ?: return
+        val controller = mediaController ?: run {
+            resolvingStream = false
+            _isBuffering.value = false
+            return
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setDisplayTitle(track.title)
@@ -1031,6 +1059,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         controller.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
         controller.prepare()
         controller.play()
+        resolvingStream = false
+        refreshBuffering()
         applyEqualizer(_eqPreset.value)
         YuriMusicWidgetProvider.refreshAll(
             getApplication(), track.title, track.artist, true, artUrl = track.highResThumbnail
@@ -1132,6 +1162,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else if (_isAutoplay.value) {
             // Endless ("live") playback: never stop, keep finding songs (retrying if offline)
             viewModelScope.launch {
+                resolvingStream = true
                 _isBuffering.value = true
                 var more: List<YuriTrack> = emptyList()
                 for (attempt in 0 until 6) {
@@ -1139,6 +1170,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (more.isNotEmpty()) break
                     delay(2000L * (attempt + 1))
                 }
+                resolvingStream = false
                 _isBuffering.value = false
                 if (more.isEmpty()) {
                     _errorBanner.value = "Couldn't find more songs. Check your connection."

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1352,7 +1353,6 @@ private fun LyricsPanel(
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 /**
  * Parametric equalizer, powered by Equalizer314's engine (bearinmindcat, GPL-3.0).
  * Drag a dot on the curve: left/right = frequency, up/down = gain. Tap a band chip to
@@ -1413,7 +1413,7 @@ private fun EqualizerPanel(
                 .pointerInput(Unit) {
                     fun xOf(f: Float) = (kotlin.math.log10(f) - logMin) / (logMax - logMin) * size.width
                     fun yOf(g: Float) = (0.5f - g / (2 * range)) * size.height
-                    androidx.compose.foundation.gestures.detectDragGestures(
+                    detectDragGestures(
                         onDragStart = { o ->
                             dragIndex = latestBands.indices.minByOrNull { i ->
                                 val b = latestBands[i]

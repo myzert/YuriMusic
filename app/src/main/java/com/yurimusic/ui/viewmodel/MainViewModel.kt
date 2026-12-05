@@ -1058,7 +1058,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     title = streams.title,
                     artist = streams.artist.ifBlank { track.artist },
                     thumbnailUrl = streams.thumbnailUrl.ifBlank { track.thumbnailUrl },
-                    durationSeconds = (streams.durationMs / 1000L).toInt().coerceAtLeast(track.durationSeconds)
+                    durationSeconds = (streams.durationMs / 1000L).coerceAtLeast(track.durationSeconds)
                 ).also { updated ->
                     _currentTrack.value = updated
                     _queue.value = _queue.value.map { if (it.id == updated.id) updated else it }

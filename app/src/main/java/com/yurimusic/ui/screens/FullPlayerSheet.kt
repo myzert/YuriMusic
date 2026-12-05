@@ -36,6 +36,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.delay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -463,11 +472,11 @@ fun FullPlayerSheet(
                             contentDescription = track.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                .fillMaxWidth(0.86f)
+                                .aspectRatio(1f)
                                 .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
-                                .shadow(24.dp, RoundedCornerShape(8.dp))
-                                .clip(RoundedCornerShape(8.dp))
+                                .shadow(16.dp, RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(p.surfaceElevated)
                         )
                     } else {
@@ -475,8 +484,8 @@ fun FullPlayerSheet(
                             artworkUrl = track.highResThumbnail,
                             isPlaying = isPlaying,
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                .fillMaxWidth(0.86f)
+                                .aspectRatio(1f)
                         )
                     }
                 }
@@ -1031,19 +1040,26 @@ private fun LyricsPanel(
     }
 
     LaunchedEffect(displayMode, targetLang, baseTexts) {
-        if (baseTexts.isEmpty()) return@LaunchedEffect
-        when (displayMode) {
-            LyricsDisplayMode.TRANSLATE -> {
-                isTranslating = true
-                translatedLines = LyricsTranslator.translateLines(baseTexts, targetLang.code)
-                isTranslating = false
+        // Drop results that belong to the previous song / language before loading new ones.
+        translatedLines = emptyList()
+        romajiLines = emptyList()
+        if (baseTexts.isEmpty() || displayMode == LyricsDisplayMode.ORIGINAL) {
+            isTranslating = false
+            return@LaunchedEffect
+        }
+        isTranslating = true
+        try {
+            when (displayMode) {
+                LyricsDisplayMode.TRANSLATE ->
+                    translatedLines = LyricsTranslator.translateLines(baseTexts, targetLang.code)
+                LyricsDisplayMode.ROMAJI ->
+                    romajiLines = LyricsTranslator.romajiLines(baseTexts)
+                LyricsDisplayMode.ORIGINAL -> Unit
             }
-            LyricsDisplayMode.ROMAJI -> {
-                isTranslating = true
-                romajiLines = LyricsTranslator.romajiLines(baseTexts)
-                isTranslating = false
-            }
-            LyricsDisplayMode.ORIGINAL -> Unit
+        } finally {
+            // Also runs when the effect is cancelled (mode/song changed mid-request),
+            // so the spinner can never get stuck.
+            isTranslating = false
         }
     }
 
@@ -1055,8 +1071,18 @@ private fun LyricsPanel(
     // Keep the active line in the upper third, like Spotify
     LaunchedEffect(activeIdx, viewType) {
         if (viewType == LyricsViewType.PER_MINUTE && activeIdx >= 0 && syncedLyrics.isNotEmpty()) {
-            val viewport = listState.layoutInfo.viewportSize.height
-            listState.animateScrollToItem(activeIdx, scrollOffset = -(viewport / 3))
+            val info = listState.layoutInfo
+            val viewport = info.viewportSize.height
+            val item = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+            if (item != null) {
+                // Line is on screen: glide it up with a soft ease instead of a hard jump.
+                listState.animateScrollBy(
+                    value = (item.offset - viewport / 3).toFloat(),
+                    animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
+                )
+            } else {
+                listState.animateScrollToItem(activeIdx, scrollOffset = -(viewport / 3))
+            }
         }
     }
 
@@ -1109,6 +1135,14 @@ private fun LyricsPanel(
                     }
                 }
             }
+            if (isTranslating) {
+                // Lyrics stay readable; romaji/translation fill in under each line when ready.
+                CircularProgressIndicator(
+                    color = activeColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.padding(start = 8.dp).size(16.dp)
+                )
+            }
             Box {
                 IconButton(onClick = { showTranslateMenu = true }) {
                     Icon(
@@ -1155,7 +1189,7 @@ private fun LyricsPanel(
             .fillMaxWidth()
             .weight(1f)) {
             when {
-                isLoading || isTranslating -> CircularProgressIndicator(
+                isLoading -> CircularProgressIndicator(
                     color = activeColor,
                     strokeWidth = 3.dp,
                     modifier = Modifier.align(Alignment.Center)
@@ -1250,15 +1284,47 @@ private fun LyricsPanel(
                                 idx < activeIdx -> sungColor
                                 else -> upcomingColor
                             }
-                            val color by animateColorAsState(target, tween(300), label = "lyric_color")
+                            val color by animateColorAsState(target, tween(450), label = "lyric_color")
                             val secondary = when (displayMode) {
                                 LyricsDisplayMode.ORIGINAL -> null
                                 LyricsDisplayMode.ROMAJI -> romajiLines.getOrNull(idx)
                                 LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
                             }
+
+                            // ---- Line-change animation ----
+                            val dist = if (synced && activeIdx >= 0) idx - activeIdx else 0
+                            val isActive = synced && dist == 0
+                            // Active line grows slightly; the rest settle back a touch smaller.
+                            val lineScale by animateFloatAsState(
+                                targetValue = if (!synced || isActive) 1f else 0.93f,
+                                animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow),
+                                label = "lyric_scale"
+                            )
+                            // Soft glow behind the line being sung.
+                            val glow by animateFloatAsState(
+                                targetValue = if (isActive) 18f else 0f,
+                                animationSpec = tween(500),
+                                label = "lyric_glow"
+                            )
+                            // Staggered "wave": on each line change, lines below the active one
+                            // lag a little and spring back one after another.
+                            val lag = remember { Animatable(0f) }
+                            LaunchedEffect(activeIdx) {
+                                if (synced && activeIdx > 0 && dist in 0..8) {
+                                    lag.snapTo(22f)
+                                    delay(dist * 45L)
+                                    lag.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow))
+                                }
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = lineScale
+                                        scaleY = lineScale
+                                        translationY = lag.value * density
+                                        transformOrigin = TransformOrigin(0f, 0.5f)
+                                    }
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = synced) {
                                         syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
@@ -1269,7 +1335,14 @@ private fun LyricsPanel(
                                     color = color,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = if (synced) 24.sp else 20.sp,
-                                    lineHeight = if (synced) 31.sp else 27.sp
+                                    lineHeight = if (synced) 31.sp else 27.sp,
+                                    style = TextStyle(
+                                        shadow = if (glow > 0.5f) Shadow(
+                                            color = activeColor.copy(alpha = 0.45f),
+                                            offset = Offset.Zero,
+                                            blurRadius = glow
+                                        ) else null
+                                    )
                                 )
                                 if (!secondary.isNullOrBlank() && secondary != line) {
                                     Text(

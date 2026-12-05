@@ -21,11 +21,17 @@
 package com.yurimusic.data.api
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class LyricsDisplayMode(val label: String) {
@@ -49,71 +55,117 @@ enum class TargetLanguage(val code: String, val label: String) {
 
 object LyricsTranslator {
 
+    private const val ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val cache = mutableMapOf<String, List<String>>()
+    /** Whole-song results, keyed by mode + lines. */
+    private val cache = ConcurrentHashMap<String, List<String>>()
 
+    /** Per-line romanizations, shared across songs (choruses repeat a lot). */
+    private val lineRomanCache = ConcurrentHashMap<String, String>()
+
+    // ------------------------------------------------------------------ romanization
+
+    /**
+     * Romanizes every line (Japanese → romaji, Korean → romaja, Chinese → pinyin,
+     * Cyrillic/Thai/Arabic/… → Latin). Always returns exactly one entry per input line;
+     * lines that are blank or already Latin come back unchanged.
+     */
     suspend fun romajiLines(lines: List<String>): List<String> =
         withContext(Dispatchers.IO) {
             if (lines.isEmpty()) return@withContext emptyList()
             val cacheKey = "rm:${lines.hashCode()}"
             cache[cacheKey]?.let { return@withContext it }
 
-            val hasKanji = lines.any { line -> line.any { it in '\u4E00'..'\u9FAF' } }
-            if (!hasKanji) {
-                val local = lines.map { toRomaji(it) }
-                cache[cacheKey] = local
-                return@withContext local
+            // Only lines with non-Latin script need work; everything else passes through.
+            val todo = lines.indices.filter { needsRomanization(lines[it]) }
+            if (todo.isEmpty()) return@withContext lines.also { cache[cacheKey] = it }
+
+            val result = lines.toMutableList()
+            val remote = mutableListOf<Int>()
+            for (i in todo) {
+                val line = lines[i]
+                val cached = lineRomanCache[line.trim()]
+                when {
+                    cached != null -> result[i] = cached
+                    // Pure kana and pure Hangul can be romanized offline, exactly.
+                    isKanaOnly(line) -> result[i] = toRomaji(line)
+                    isHangulOnly(line) -> result[i] = hangulToRoman(line)
+                    else -> remote += i
+                }
             }
 
-            return@withContext try {
-                val joined = lines.joinToString("\n")
-                val encoded = URLEncoder.encode(joined, "UTF-8")
-                // tl=en&dt=t&dt=rm reliably returns full Kanji+Kana romanization in sentences[*][3]
-                val url =
-                    "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&dt=rm&q=$encoded"
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Mozilla/5.0")
-                    .build()
-
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext lines.map { toRomaji(it) }
-                    val raw = resp.body?.string() ?: return@withContext lines.map { toRomaji(it) }
-                    val root = JSONArray(raw)
-                    val sentences = root.optJSONArray(0) ?: return@withContext lines.map { toRomaji(it) }
-                    val sb = StringBuilder()
-                    for (i in 0 until sentences.length()) {
-                        val item = sentences.optJSONArray(i) ?: continue
-                        val rm3 = item.optString(3, "")
-                        val rm2 = item.optString(2, "")
-                        val chosen = when {
-                            rm3.isNotBlank() && rm3 != "null" -> rm3
-                            rm2.isNotBlank() && rm2 != "null" -> rm2
-                            else -> ""
-                        }
-                        if (chosen.isNotBlank()) {
-                            sb.append(chosen)
-                        }
-                    }
-                    val result = sb.toString().lines().filter { it.isNotBlank() }
-                    val aligned = if (result.size == lines.size) {
-                        result
-                    } else if (result.isNotEmpty()) {
-                        List(lines.size) { idx -> result.getOrElse(idx) { toRomaji(lines[idx]) } }
-                    } else {
-                        lines.map { toRomaji(it) }
-                    }
-                    cache[cacheKey] = aligned
-                    aligned
+            if (remote.isNotEmpty()) {
+                val unique = remote.map { lines[it].trim() }.distinct()
+                val romanized = romanizeRemote(unique)
+                for (i in remote) {
+                    val r = romanized[lines[i].trim()]
+                    result[i] = r ?: localFallback(lines[i])
                 }
-            } catch (_: Exception) {
-                lines.map { toRomaji(it) }
+            }
+
+            // Only cache when every line was actually resolved remotely or locally.
+            if (remote.all { lineRomanCache.containsKey(lines[it].trim()) }) cache[cacheKey] = result
+            result
+        }
+
+    /**
+     * Tries one batched request first; if Google's romanization doesn't keep one line per
+     * input line, falls back to one small request per line (few at a time).
+     */
+    private suspend fun romanizeRemote(unique: List<String>): Map<String, String> {
+        val out = HashMap<String, String>()
+        val batched = runCatching { fetchRomanization(unique.joinToString("\n")) }.getOrNull()
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            // Offline or rate-limited: don't hammer the server line by line, use local fallback.
+            ?: return out
+        if (batched.size == unique.size) {
+            unique.forEachIndexed { idx, line -> out[line] = batched[idx] }
+        }
+        if (out.size < unique.size) {
+            val missing = unique.filter { it !in out }
+            val gate = Semaphore(4)
+            coroutineScope {
+                missing.map { line ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            line to runCatching { fetchRomanization(line) }.getOrNull()
+                        }
+                    }
+                }.awaitAll()
+            }.forEach { (line, r) ->
+                if (!r.isNullOrBlank()) out[line] = r.replace('\n', ' ').trim()
             }
         }
+        out.forEach { (k, v) -> lineRomanCache[k] = v }
+        return out
+    }
+
+    /** Returns the source-language transliteration Google gives for [text], or null. */
+    private fun fetchRomanization(text: String): String? {
+        val root = post(text, tl = "en", romanize = true) ?: return null
+        val sentences = root.optJSONArray(0) ?: return null
+        val sb = StringBuilder()
+        for (i in 0 until sentences.length()) {
+            val item = sentences.optJSONArray(i) ?: continue
+            // Transliteration entries are [null, null, targetTranslit, sourceTranslit].
+            if (!item.isNull(0)) continue
+            val src = item.optStringOrNull(3)
+            if (!src.isNullOrBlank()) sb.append(src)
+        }
+        return sb.toString().takeIf { it.isNotBlank() }
+    }
+
+    private fun localFallback(line: String): String =
+        if (line.any { it.isHangul() }) hangulToRoman(toRomaji(line)) else toRomaji(line)
+
+    // ------------------------------------------------------------------ translation
 
     suspend fun translateLines(lines: List<String>, targetLang: String): List<String> =
         withContext(Dispatchers.IO) {
@@ -121,39 +173,109 @@ object LyricsTranslator {
             val cacheKey = "$targetLang:${lines.hashCode()}"
             cache[cacheKey]?.let { return@withContext it }
 
-            return@withContext try {
-                val joined = lines.joinToString("\n")
-                val encoded = URLEncoder.encode(joined, "UTF-8")
-                val url =
-                    "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Mozilla/5.0")
-                    .build()
+            // Translate only non-blank lines, then put the results back where they belong.
+            val idx = lines.indices.filter { lines[it].isNotBlank() }
+            if (idx.isEmpty()) return@withContext lines
+            val src = idx.map { lines[it].trim() }
 
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext lines
-                    val raw = resp.body?.string() ?: return@withContext lines
-                    val root = JSONArray(raw)
-                    val sentences = root.optJSONArray(0) ?: return@withContext lines
-                    val sb = StringBuilder()
-                    for (i in 0 until sentences.length()) {
-                        sb.append(sentences.optJSONArray(i)?.optString(0) ?: "")
-                    }
-                    val translated = sb.toString().lines()
-                    val aligned = if (translated.size == lines.size) {
-                        translated
-                    } else {
-                        // Pad or trim to match line count
-                        List(lines.size) { idx -> translated.getOrElse(idx) { lines[idx] } }
-                    }
-                    cache[cacheKey] = aligned
-                    aligned
-                }
-            } catch (_: Exception) {
-                lines
+            val translated = runCatching { fetchTranslation(src, targetLang) }.getOrNull()
+                ?: return@withContext lines
+            val result = lines.toMutableList()
+            idx.forEachIndexed { k, i -> result[i] = translated.getOrNull(k) ?: lines[i] }
+            cache[cacheKey] = result
+            result
+        }
+
+    /**
+     * Translates [lines] in one request and splits the answer back into lines using the
+     * original text Google echoes for each sentence, so the output stays line-aligned even
+     * when Google splits a line into several sentences.
+     */
+    private fun fetchTranslation(lines: List<String>, targetLang: String): List<String>? {
+        val root = post(lines.joinToString("\n"), tl = targetLang, romanize = false) ?: return null
+        val sentences = root.optJSONArray(0) ?: return null
+        val out = mutableListOf<String>()
+        val current = StringBuilder()
+        for (i in 0 until sentences.length()) {
+            val item = sentences.optJSONArray(i) ?: continue
+            val trans = item.optStringOrNull(0) ?: continue
+            val orig = item.optStringOrNull(1).orEmpty()
+            current.append(trans.replace('\n', ' '))
+            // A newline in the source (or the translation) closes the current lyric line.
+            if (orig.endsWith("\n") || trans.endsWith("\n")) {
+                out += current.toString().trim()
+                current.clear()
             }
         }
+        if (current.isNotBlank()) out += current.toString().trim()
+        return if (out.size == lines.size) out else {
+            // Last resort: Google merged lines somewhere. Use plain newline splitting if it fits.
+            val flat = (0 until sentences.length())
+                .mapNotNull { sentences.optJSONArray(it)?.optStringOrNull(0) }
+                .joinToString("")
+                .split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (flat.size == lines.size) flat else List(lines.size) { out.getOrNull(it) ?: lines[it] }
+        }
+    }
+
+    // ------------------------------------------------------------------ http
+
+    /** POST so long lyrics never hit URL-length limits. */
+    private fun post(text: String, tl: String, romanize: Boolean): JSONArray? {
+        val url = buildString {
+            append(ENDPOINT).append("?client=gtx&sl=auto&tl=").append(tl).append("&dt=t")
+            if (romanize) append("&dt=rm")
+        }
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0")
+            .post(FormBody.Builder().add("q", text).build())
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val raw = resp.body?.string() ?: return null
+            if (!raw.startsWith("[")) return null // HTML "sorry" page when rate limited
+            return JSONArray(raw)
+        }
+    }
+
+    private fun JSONArray.optStringOrNull(i: Int): String? =
+        if (i >= length() || isNull(i)) null else (opt(i) as? String)
+
+    // ------------------------------------------------------------------ script detection
+
+    private fun Char.isKana() = this in '\u3040'..'\u30FF' || this in '\u31F0'..'\u31FF' || this == 'ー'
+    private fun Char.isHan() = this in '\u4E00'..'\u9FFF' || this in '\u3400'..'\u4DBF' || this == '々'
+    private fun Char.isHangul() = this in '\uAC00'..'\uD7A3'
+
+    /** True if the line contains letters outside basic/extended Latin. */
+    private fun needsRomanization(line: String): Boolean =
+        line.any { it.isLetter() && it.code > 0x24F }
+
+    private fun isKanaOnly(line: String) =
+        line.any { it.isKana() } && line.none { it.isHan() || it.isHangul() || (it.isLetter() && it.code > 0x24F && !it.isKana()) }
+
+    private fun isHangulOnly(line: String) =
+        line.any { it.isHangul() } && line.none { it.isLetter() && it.code > 0x24F && !it.isHangul() }
+
+    // ------------------------------------------------------------------ Hangul (offline)
+
+    private val choseong = arrayOf("g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h")
+    private val jungseong = arrayOf("a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i")
+    private val jongseong = arrayOf("", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l", "p", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t")
+
+    /** Revised Romanization of Korean, syllable by syllable (no sound-change rules). */
+    fun hangulToRoman(input: String): String = buildString {
+        for (ch in input) {
+            if (ch.isHangul()) {
+                val s = ch.code - 0xAC00
+                val l = s / (21 * 28)
+                val v = (s % (21 * 28)) / 28
+                val t = s % 28
+                append(choseong[l]).append(jungseong[v]).append(jongseong[t])
+            } else append(ch)
+        }
+    }
 
     /**
      * Converts Hiragana/Katakana to Romaji; preserves Kanji/Latin characters cleanly.
@@ -236,6 +358,15 @@ object LyricsTranslator {
         "ば" to "ba", "び" to "bi", "ぶ" to "bu", "べ" to "be", "ぼ" to "bo",
         "ぱ" to "pa", "ぴ" to "pi", "ぷ" to "pu", "ぺ" to "pe", "ぽ" to "po",
         "ぁ" to "a", "ぃ" to "i", "ぅ" to "u", "ぇ" to "e", "ぉ" to "o",
+        // Extended combos (mostly from katakana loanwords, which are normalized to hiragana)
+        "ふぁ" to "fa", "ふぃ" to "fi", "ふぇ" to "fe", "ふぉ" to "fo",
+        "てぃ" to "ti", "でぃ" to "di", "とぅ" to "tu", "どぅ" to "du",
+        "うぃ" to "wi", "うぇ" to "we", "うぉ" to "wo",
+        "しぇ" to "she", "じぇ" to "je", "ちぇ" to "che", "いぇ" to "ye",
+        "ゔぁ" to "va", "ゔぃ" to "vi", "ゔぇ" to "ve", "ゔぉ" to "vo", "ゔ" to "vu",
+        "ぢゃ" to "ja", "ぢゅ" to "ju", "ぢょ" to "jo",
+        "ゃ" to "ya", "ゅ" to "yu", "ょ" to "yo", "ゎ" to "wa", "ゐ" to "i", "ゑ" to "e",
+        "っ" to "", "・" to " ", "「" to "\"", "」" to "\"", "！" to "!", "？" to "?",
         "　" to " ", "、" to ", ", "。" to "."
     )
 }

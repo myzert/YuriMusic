@@ -466,15 +466,14 @@ fun FullPlayerSheet(
                             }
                         }
                     } else if (useStaticCover) {
-                        val coverScale by animateFloatAsState(if (isPlaying) 1f else 0.9f, tween(350), label = "cover_scale")
                         AsyncImage(
                             model = track.highResThumbnail,
                             contentDescription = track.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                // Spotify: full content width, square, same size playing or paused
+                                .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                                 .shadow(16.dp, RoundedCornerShape(6.dp))
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(p.surfaceElevated)
@@ -484,7 +483,7 @@ fun FullPlayerSheet(
                             artworkUrl = track.highResThumbnail,
                             isPlaying = isPlaying,
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                .fillMaxWidth()
                                 .aspectRatio(1f)
                         )
                     }

@@ -474,7 +474,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             kotlinx.coroutines.flow.combine(_currentTrack, _likedTracks) { t, liked ->
                 t != null && liked.any { it.id == t.id }
-            }.collect { YuriMediaService.syncLiked(it) }
+            }.collect {
+                YuriMediaService.syncLiked(it)
+                YuriMusicWidgetProvider.setLiked(getApplication(), it)
+            }
         }
     }
 
@@ -1021,8 +1024,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .setMediaMetadata(metadata)
             .build()
 
-        controller.stop()
-        controller.clearMediaItems()
+        // Replace the item in one step. stop() + clearMediaItems() first left the media session
+        // empty for a moment, and the notification / lock screen could keep the first song's
+        // title and cover instead of switching to the new one.
         controller.setMediaItem(mediaItem, startPositionMs)
         controller.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
         controller.prepare()

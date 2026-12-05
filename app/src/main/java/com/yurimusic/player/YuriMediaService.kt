@@ -103,6 +103,7 @@ class YuriMediaService : MediaSessionService() {
                 service.shuffleOn = isShuffle
                 service.repeatMode = repeatMode
                 service.refreshCustomLayout()
+                com.yurimusic.widget.YuriMusicWidgetProvider.setModes(service, isShuffle, repeatMode)
             }
         }
     }
@@ -136,6 +137,29 @@ class YuriMediaService : MediaSessionService() {
                 .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
         )
         openSessionId = 0
+    }
+
+    private val widgetHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private val widgetTicker = object : Runnable {
+        override fun run() {
+            pushWidgetProgress()
+            if (sharedPlayer?.isPlaying == true) widgetHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun pushWidgetProgress() {
+        val player = sharedPlayer ?: return
+        if (!com.yurimusic.widget.YuriMusicWidgetProvider.hasWidgets(this)) return
+        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        com.yurimusic.widget.YuriMusicWidgetProvider.updateProgress(this, player.currentPosition, dur)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun refreshNotification() {
+        val session = mediaSession ?: return
+        if (session.player.mediaItemCount == 0) return
+        onUpdateNotification(session, /* startInForegroundRequired = */ session.player.playWhenReady)
     }
 
     private fun refreshCustomLayout() {
@@ -181,6 +205,32 @@ class YuriMediaService : MediaSessionService() {
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 openEffectSession(audioSessionId)
+            }
+
+            // New song (or its title/cover arrived): redraw the notification right away so it
+            // never keeps showing the previous track.
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                refreshNotification()
+                pushWidgetProgress()
+            }
+
+            // Widget progress bar / minutes: tick every second only while playing.
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                widgetHandler.removeCallbacks(widgetTicker)
+                pushWidgetProgress()
+                if (isPlaying) widgetHandler.postDelayed(widgetTicker, 1000L)
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                pushWidgetProgress() // seek
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
+                refreshNotification()
             }
         })
 
@@ -325,6 +375,7 @@ class YuriMediaService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        widgetHandler.removeCallbacksAndMessages(null)
         closeEffectSession()
         instance = null
         actionDelegate = null

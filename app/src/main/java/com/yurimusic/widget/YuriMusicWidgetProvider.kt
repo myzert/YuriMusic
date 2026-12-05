@@ -28,6 +28,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.media3.common.Player
 import coil.imageLoader
@@ -42,10 +43,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Home-screen music widget: cover art, title/artist and prev · play/pause · next.
- * The last song is remembered, so the widget still shows it after a reboot.
+ * Home-screen music widget, Spotify / YouTube Music style.
+ *  - 4x2 and bigger: cover, title/artist + ♥, progress with times,
+ *                    shuffle · prev · play · next · repeat
+ *  - 2x2 / 3x2:      full-bleed cover with title, progress, prev · play · next
+ *  - 4x1 (short):    small cover, title/artist, prev · play · next, progress line
+ * The card takes its colour from the cover art. The last song is remembered,
+ * so the widget still shows it after a reboot.
  */
 class YuriMusicWidgetProvider : AppWidgetProvider() {
 
@@ -55,10 +62,20 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val state = loadState(context)
-        for (id in appWidgetIds) {
-            pushViews(context, appWidgetManager, id, state, cachedArt)
-        }
-        if (cachedArt == null && state.artUrl.isNotBlank()) loadArt(context, state)
+        val art = if (state.artUrl == cachedArtUrl) cachedArt else null
+        for (id in appWidgetIds) pushViews(context, appWidgetManager, id, state, art)
+        if (art == null && state.artUrl.isNotBlank()) loadArt(context.applicationContext, state)
+    }
+
+    /** Widget resized: switch between the slim and the large layout. */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        val state = loadState(context)
+        pushViews(context, appWidgetManager, appWidgetId, state, if (state.artUrl == cachedArtUrl) cachedArt else null)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -74,6 +91,12 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             }
             ACTION_WIDGET_NEXT -> YuriMediaService.actionDelegate?.onNotificationNext()
             ACTION_WIDGET_PREV -> YuriMediaService.actionDelegate?.onNotificationPrevious()
+            ACTION_WIDGET_SHUFFLE -> YuriMediaService.actionDelegate?.onNotificationToggleShuffle()
+            ACTION_WIDGET_REPEAT -> YuriMediaService.actionDelegate?.onNotificationCycleRepeat()
+            ACTION_WIDGET_LIKE -> {
+                val liked = YuriMediaService.actionDelegate?.onNotificationToggleLike() ?: return
+                setLiked(context, liked)
+            }
         }
     }
 
@@ -81,15 +104,37 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
         val title: String,
         val artist: String,
         val artUrl: String,
-        val isPlaying: Boolean
+        val isPlaying: Boolean,
+        val isLiked: Boolean,
+        val bgColor: Int,
+        val shuffle: Boolean,
+        val repeatMode: Int // 0 = off, 1 = all, 2 = one
     )
+
+    private enum class Size { SLIM, SQUARE, LARGE }
 
     companion object {
         const val ACTION_WIDGET_PLAY_PAUSE = "com.yurimusic.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.yurimusic.WIDGET_NEXT"
         const val ACTION_WIDGET_PREV = "com.yurimusic.WIDGET_PREV"
+        const val ACTION_WIDGET_LIKE = "com.yurimusic.WIDGET_LIKE"
+        const val ACTION_WIDGET_SHUFFLE = "com.yurimusic.WIDGET_SHUFFLE"
+        const val ACTION_WIDGET_REPEAT = "com.yurimusic.WIDGET_REPEAT"
 
         private const val PREFS = "yuri_widget"
+        private const val DEFAULT_BG = 0xFF2A2A2A.toInt()
+        private const val LIKED_TINT = 0xFF1ED760.toInt()
+
+        /** Below this height (dp) the slim one-row layout is used. */
+        private const val SLIM_MAX_HEIGHT_DP = 100
+
+        /** Below this width (dp) the square cover layout is used. */
+        private const val SQUARE_MAX_WIDTH_DP = 230
+
+        // Playback position lives in memory only (it changes every second).
+        @Volatile private var positionMs: Long = 0L
+        @Volatile private var durationMs: Long = 0L
+
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         private var artJob: Job? = null
 
@@ -109,10 +154,76 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
         ) {
             val app = context.applicationContext
             val previous = loadState(app)
-            val state = WidgetState(title, artist, artUrl ?: previous.artUrl, isPlaying)
+            val newArt = artUrl ?: previous.artUrl
+            val state = previous.copy(
+                title = title,
+                artist = artist,
+                artUrl = newArt,
+                isPlaying = isPlaying,
+                // Keep the old colour until the new cover has loaded (no grey flash)
+            )
             saveState(app, state)
             pushAll(app, state, if (state.artUrl == cachedArtUrl) cachedArt else null)
             if (state.artUrl.isNotBlank() && state.artUrl != cachedArtUrl) loadArt(app, state)
+        }
+
+        /** Keep the widget ♥ in sync with the current song's liked state. */
+        fun setLiked(context: Context, isLiked: Boolean) {
+            val app = context.applicationContext
+            val previous = loadState(app)
+            if (previous.isLiked == isLiked) return
+            val state = previous.copy(isLiked = isLiked)
+            saveState(app, state)
+            pushAll(app, state, if (state.artUrl == cachedArtUrl) cachedArt else null)
+        }
+
+        /** Shuffle / repeat changed (in the app, notification or widget). */
+        fun setModes(context: Context, shuffle: Boolean, repeatMode: Int) {
+            val app = context.applicationContext
+            val previous = loadState(app)
+            if (previous.shuffle == shuffle && previous.repeatMode == repeatMode) return
+            val state = previous.copy(shuffle = shuffle, repeatMode = repeatMode)
+            saveState(app, state)
+            pushAll(app, state, if (state.artUrl == cachedArtUrl) cachedArt else null)
+        }
+
+        /** True if at least one widget is on the home screen (so the ticker can stay idle). */
+        fun hasWidgets(context: Context): Boolean =
+            AppWidgetManager.getInstance(context)
+                .getAppWidgetIds(ComponentName(context, YuriMusicWidgetProvider::class.java))
+                .isNotEmpty()
+
+        /**
+         * Cheap per-second update: only the progress bar and the times change
+         * (partiallyUpdateAppWidget keeps everything else as it is).
+         */
+        fun updateProgress(context: Context, position: Long, duration: Long) {
+            positionMs = position.coerceAtLeast(0L)
+            durationMs = duration.coerceAtLeast(0L)
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, YuriMusicWidgetProvider::class.java))
+            for (id in ids) {
+                val views = RemoteViews(context.packageName, layoutFor(sizeOf(manager, id)))
+                bindProgress(views)
+                manager.partiallyUpdateAppWidget(id, views)
+            }
+        }
+
+        private fun bindProgress(views: RemoteViews) {
+            val dur = durationMs
+            val pos = positionMs.coerceAtMost(if (dur > 0) dur else Long.MAX_VALUE)
+            val permille = if (dur > 0) ((pos * 1000) / dur).toInt() else 0
+            views.setProgressBar(R.id.widget_progress, 1000, permille, false)
+            views.setTextViewText(R.id.widget_time_elapsed, formatTime(pos))
+            views.setTextViewText(R.id.widget_time_total, if (dur > 0) formatTime(dur) else "--:--")
+        }
+
+        private fun formatTime(ms: Long): String {
+            val total = ms / 1000
+            val h = total / 3600
+            val m = (total % 3600) / 60
+            val sec = total % 60
+            return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
         }
 
         private fun loadArt(context: Context, state: WidgetState) {
@@ -120,15 +231,18 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             artJob = scope.launch {
                 val request = ImageRequest.Builder(context)
                     .data(state.artUrl)
-                    .size(256)
+                    .size(384)
                     .allowHardware(false) // RemoteViews needs a software bitmap
-                    .transformations(RoundedCornersTransformation(28f))
+                    .transformations(RoundedCornersTransformation(36f))
                     .build()
                 val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
                 val bmp = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap ?: return@launch
+                val color = withContext(Dispatchers.Default) { pickWidgetColor(bmp) }
                 cachedArt = bmp
                 cachedArtUrl = state.artUrl
-                pushAll(context, loadState(context), bmp)
+                val latest = loadState(context).copy(bgColor = color)
+                saveState(context, latest)
+                pushAll(context, latest, bmp)
             }
         }
 
@@ -138,6 +252,25 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             for (id in ids) pushViews(context, manager, id, state, art)
         }
 
+        private fun sizeOf(manager: AppWidgetManager, widgetId: Int): Size {
+            val opts = manager.getAppWidgetOptions(widgetId) ?: return Size.LARGE
+            // Portrait home screens: width = MIN_WIDTH, height = MAX_HEIGHT.
+            val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+                .takeIf { it > 0 } ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            return when {
+                h in 1 until SLIM_MAX_HEIGHT_DP -> Size.SLIM
+                w in 1 until SQUARE_MAX_WIDTH_DP -> Size.SQUARE
+                else -> Size.LARGE
+            }
+        }
+
+        private fun layoutFor(size: Size) = when (size) {
+            Size.SLIM -> R.layout.widget_yuri_music_small
+            Size.SQUARE -> R.layout.widget_yuri_music_square
+            Size.LARGE -> R.layout.widget_yuri_music
+        }
+
         private fun pushViews(
             context: Context,
             manager: AppWidgetManager,
@@ -145,9 +278,12 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             state: WidgetState,
             art: Bitmap?
         ) {
-            val views = RemoteViews(context.packageName, R.layout.widget_yuri_music)
+            val size = sizeOf(manager, widgetId)
+            val views = RemoteViews(context.packageName, layoutFor(size))
+            bindProgress(views)
             views.setTextViewText(R.id.widget_track_title, state.title)
             views.setTextViewText(R.id.widget_track_artist, state.artist)
+            views.setInt(R.id.widget_bg, "setColorFilter", state.bgColor)
             views.setImageViewResource(
                 R.id.widget_btn_play,
                 if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
@@ -163,7 +299,7 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent)
             views.setOnClickPendingIntent(R.id.widget_art, openAppIntent)
-            // With no player running (app closed / after reboot) the play button opens the app
+            // With no player running (app closed / after reboot) the buttons open the app
             val playerReady = YuriMediaService.sharedPlayer?.mediaItemCount?.let { it > 0 } == true
             views.setOnClickPendingIntent(
                 R.id.widget_btn_play,
@@ -172,7 +308,85 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_btn_next, broadcastIntent(context, ACTION_WIDGET_NEXT, 2))
             views.setOnClickPendingIntent(R.id.widget_btn_prev, broadcastIntent(context, ACTION_WIDGET_PREV, 3))
 
+            val appAlive = YuriMediaService.actionDelegate != null
+            if (size == Size.LARGE) {
+                val modeTint = { on: Boolean -> if (on) LIKED_TINT else 0xFFFFFFFF.toInt() }
+                views.setImageViewResource(
+                    R.id.widget_btn_shuffle,
+                    if (state.shuffle) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle
+                )
+                views.setInt(R.id.widget_btn_shuffle, "setColorFilter", modeTint(state.shuffle))
+                views.setImageViewResource(
+                    R.id.widget_btn_repeat,
+                    when (state.repeatMode) {
+                        1 -> R.drawable.ic_notif_repeat_on
+                        2 -> R.drawable.ic_notif_repeat_one_on
+                        else -> R.drawable.ic_notif_repeat
+                    }
+                )
+                views.setInt(R.id.widget_btn_repeat, "setColorFilter", modeTint(state.repeatMode != 0))
+                views.setOnClickPendingIntent(
+                    R.id.widget_btn_shuffle,
+                    if (appAlive) broadcastIntent(context, ACTION_WIDGET_SHUFFLE, 5) else openAppIntent
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_btn_repeat,
+                    if (appAlive) broadcastIntent(context, ACTION_WIDGET_REPEAT, 6) else openAppIntent
+                )
+            }
+            if (size != Size.SLIM) {
+                views.setImageViewResource(
+                    R.id.widget_btn_like,
+                    if (state.isLiked) R.drawable.ic_notif_favorite_on else R.drawable.ic_notif_favorite
+                )
+                views.setInt(R.id.widget_btn_like, "setColorFilter", if (state.isLiked) LIKED_TINT else 0xFFFFFFFF.toInt())
+                views.setContentDescription(
+                    R.id.widget_btn_like,
+                    if (state.isLiked) "Remove from Liked Songs" else "Save to Liked Songs"
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_btn_like,
+                    if (appAlive) broadcastIntent(context, ACTION_WIDGET_LIKE, 4) else openAppIntent
+                )
+            }
+
             manager.updateAppWidget(widgetId, views)
+        }
+
+        /** A deep, saturated colour from the cover (like Spotify's widget background). */
+        private fun pickWidgetColor(bitmap: Bitmap): Int {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w == 0 || h == 0) return DEFAULT_BG
+            val weight = FloatArray(12)
+            val sumH = FloatArray(12)
+            val sumS = FloatArray(12)
+            val hsv = FloatArray(3)
+            val step = maxOf(1, minOf(w, h) / 32)
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    val px = bitmap.getPixel(x, y)
+                    if (android.graphics.Color.alpha(px) > 200) {
+                        android.graphics.Color.colorToHSV(px, hsv)
+                        if (hsv[2] > 0.15f && hsv[1] > 0.12f) {
+                            val b = (hsv[0] / 30f).toInt().coerceIn(0, 11)
+                            val wgt = hsv[1] * hsv[2]
+                            weight[b] += wgt
+                            sumH[b] += hsv[0] * wgt
+                            sumS[b] += hsv[1] * wgt
+                        }
+                    }
+                    x += step
+                }
+                y += step
+            }
+            val best = weight.indices.maxByOrNull { weight[it] } ?: return DEFAULT_BG
+            if (weight[best] <= 0f) return DEFAULT_BG // black & white cover
+            val hue = sumH[best] / weight[best]
+            val sat = (sumS[best] / weight[best] * 0.9f).coerceIn(0.35f, 0.75f)
+            return android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, 0.40f))
         }
 
         private fun loadState(context: Context): WidgetState {
@@ -182,7 +396,11 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
                 artist = prefs.getString("artist", null) ?: "Tap to start listening",
                 artUrl = prefs.getString("art", null).orEmpty(),
                 // After a reboot nothing is playing, whatever was saved
-                isPlaying = prefs.getBoolean("playing", false) && YuriMediaService.sharedPlayer != null
+                isPlaying = prefs.getBoolean("playing", false) && YuriMediaService.sharedPlayer != null,
+                isLiked = prefs.getBoolean("liked", false),
+                bgColor = prefs.getInt("bg", DEFAULT_BG),
+                shuffle = prefs.getBoolean("shuffle", false),
+                repeatMode = prefs.getInt("repeat", 0)
             )
         }
 
@@ -192,6 +410,10 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
                 .putString("artist", state.artist)
                 .putString("art", state.artUrl)
                 .putBoolean("playing", state.isPlaying)
+                .putBoolean("liked", state.isLiked)
+                .putInt("bg", state.bgColor)
+                .putBoolean("shuffle", state.shuffle)
+                .putInt("repeat", state.repeatMode)
                 .apply()
         }
 

@@ -36,7 +36,8 @@ YuriMusic streams music and music videos from YouTube Music without ads, with a 
 - **Full player**: cover-colour background, seek bar, shuffle / repeat, heart, device output picker and a song ↔ music-video switch.
 - **Endless playback**: with Autoplay on, the queue keeps refilling with related songs, unavailable songs are skipped automatically and expired streams resume where they stopped.
 - **Synced lyrics**: Spotify-style lyrics card with tap-to-seek and auto-scroll, a karaoke mode, plus Romaji and translation into ten languages.
-- **Audio tools**: 5-band equaliser with bass boost, Nightcore / Slowed + Reverb, A-B loop, sleep timer, skip silence, audio and video quality settings.
+- **Parametric equaliser** powered by [Equalizer314](https://github.com/bearinmindcat/Equalizer314): drag bands on a live response curve (bell / low shelf / high shelf, frequency, gain, Q), preamp and presets, rendered through Android's 128-band DynamicsProcessing on YuriMusic's own audio only.
+- **Audio tools**: Nightcore / Slowed + Reverb, A-B loop, sleep timer, skip silence, audio and video quality settings.
 - **Phone audio effects**: opens an audio-effect session so system effects such as **vivo DeepField** and Dolby Atmos can apply.
 
 ### Library
@@ -152,3 +153,8 @@ GNU General Public License for more details.
 YuriMusic is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`); the full text is in [LICENSE](./LICENSE). In short: you may use, study, modify and share this app, but any distributed version, including forks and modified APKs, must also be released under GPL-3.0 with its source code available.
 
 YuriMusic uses [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), which is licensed under GPL-3.0.
+
+## Credits
+
+- **[Equalizer314](https://github.com/bearinmindcat/Equalizer314)** by **bearinmindcat** (GPL-3.0): YuriMusic's equaliser runs on its parametric EQ engine. `BiquadFilter`, `ParametricEqualizer` and `ParametricToDpConverter` in `app/src/main/java/com/yurimusic/audio/eq314/` come from Equalizer314 unchanged (apart from the package name), and `YuriEqEngine` adapts its DynamicsProcessing setup. Huge thanks for making a free, open-source parametric EQ for Android! If you want the full experience (AutoEQ headphone profiles, compressor, limiter, system-wide EQ), install Equalizer314 itself.
+- **[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)** by Team NewPipe (GPL-3.0): stream extraction.

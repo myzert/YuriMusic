@@ -22,8 +22,6 @@ package com.yurimusic.ui.viewmodel
 
 import android.app.Application
 import android.content.ComponentName
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
@@ -293,8 +291,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var mediaController: MediaController? = null
     private var currentStreamResult: StreamResult? = null
-    private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
     private var playJob: Job? = null
 
     /** True while we look up the next song's stream (before the player has anything to load). */
@@ -1061,7 +1057,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         controller.play()
         resolvingStream = false
         refreshBuffering()
-        applyEqualizer(_eqPreset.value)
         YuriMusicWidgetProvider.refreshAll(
             getApplication(), track.title, track.artist, true, artUrl = track.highResThumbnail
         )
@@ -1394,30 +1389,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @OptIn(UnstableApi::class)
+    /** Presets load into the parametric EQ (Equalizer314 engine). */
     fun applyEqualizer(preset: EqualizerPreset) {
         _eqPreset.value = preset
-        val sessionId = YuriMediaService.sharedPlayer?.audioSessionId ?: return
-        if (sessionId <= 0) return
-        try {
-            if (equalizer == null) {
-                equalizer = Equalizer(0, sessionId).apply { enabled = true }
-            }
-            if (bassBoost == null) {
-                bassBoost = BassBoost(0, sessionId).apply { enabled = true }
-            }
-            val eq = equalizer ?: return
-            val bands = eq.numberOfBands.toInt()
-            for (i in 0 until bands.coerceAtMost(preset.bandLevels.size)) {
-                eq.setBandLevel(i.toShort(), preset.bandLevels[i])
-            }
-            val bassStrength: Short = when (preset) {
-                EqualizerPreset.BASS_BOOST -> 750
-                EqualizerPreset.ROCK_MITSUKI, EqualizerPreset.LIVE_HOUSE -> 450
-                else -> 150
-            }
-            bassBoost?.setStrength(bassStrength)
-        } catch (_: Exception) {
-        }
+        val engine = com.yurimusic.audio.YuriEqEngine
+        engine.init(getApplication())
+        engine.loadPreset(preset.label, engine.bandsFromGains(preset.bandLevels.map { it / 100f }))
     }
 
     fun setSleepTimer(minutes: Int?, endOfTrack: Boolean = false) {
@@ -1443,8 +1420,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        equalizer?.release()
-        bassBoost?.release()
         mediaController?.release()
         super.onCleared()
     }

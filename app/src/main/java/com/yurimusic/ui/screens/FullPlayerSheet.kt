@@ -82,6 +82,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -418,7 +421,11 @@ fun FullPlayerSheet(
                                 onClick = { showTopMenu = false; activePopup = PlayerPopupType.MODES_QUALITY }
                             )
                             DropdownMenuItem(
-                                text = { Text("Equalizer (${eqPreset.label})", color = p.ink) },
+                                text = {
+                                    val eqName = com.yurimusic.audio.YuriEqEngine.state.collectAsState().value
+                                        .let { if (it.enabled) it.presetName else "Off" }
+                                    Text("Equalizer ($eqName)", color = p.ink)
+                                },
                                 leadingIcon = { Icon(Icons.Default.GraphicEq, null, tint = p.muted) },
                                 onClick = { showTopMenu = false; activePopup = PlayerPopupType.MIXER }
                             )
@@ -1346,20 +1353,195 @@ private fun LyricsPanel(
 }
 
 @kotlin.OptIn(ExperimentalLayoutApi::class)
+/**
+ * Parametric equalizer, powered by Equalizer314's engine (bearinmindcat, GPL-3.0).
+ * Drag a dot on the curve: left/right = frequency, up/down = gain. Tap a band chip to
+ * fine-tune its type, gain and Q.
+ */
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EqualizerPanel(
     selectedPreset: EqualizerPreset,
     onSelectPreset: (EqualizerPreset) -> Unit
 ) {
     val p = LocalYuriPalette.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "Presets",
-            color = p.muted,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
+    val engine = com.yurimusic.audio.YuriEqEngine
+    val st by engine.state.collectAsState()
+    var selected by remember { mutableStateOf(0) }
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val bandColors = listOf(
+        Color(0xFFFF6B6B), Color(0xFFFFB84D), Color(0xFF5EE38A), Color(0xFF4DB8FF), Color(0xFFC084FC)
+    )
+
+    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        // ---- On/off + engine ----
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (st.enabled) st.presetName else "Off", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(st.engineLabel, color = p.muted, fontSize = 11.sp)
+            }
+            Switch(
+                checked = st.enabled,
+                onCheckedChange = { engine.setEnabled(it) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = p.onAccent,
+                    checkedTrackColor = p.accent,
+                    uncheckedThumbColor = p.muted,
+                    uncheckedTrackColor = p.surfaceElevated,
+                    uncheckedBorderColor = Color.Transparent
+                )
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // ---- Response curve with draggable bands ----
+        val logMin = kotlin.math.log10(com.yurimusic.audio.YuriEqEngine.MIN_FREQ)
+        val logMax = kotlin.math.log10(com.yurimusic.audio.YuriEqEngine.MAX_FREQ)
+        val range = 15f // graph shows ±15 dB
+        val freqs = remember {
+            FloatArray(140) { i -> 10f.pow(logMin + (logMax - logMin) * i / 139f) }
+        }
+        val curve = remember(st.bands) { engine.responseDb(st.bands, freqs) }
+        val latestBands by androidx.compose.runtime.rememberUpdatedState(st.bands)
+        var dragIndex by remember { mutableStateOf(-1) }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(170.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.25f))
+                .pointerInput(Unit) {
+                    fun xOf(f: Float) = (kotlin.math.log10(f) - logMin) / (logMax - logMin) * size.width
+                    fun yOf(g: Float) = (0.5f - g / (2 * range)) * size.height
+                    androidx.compose.foundation.gestures.detectDragGestures(
+                        onDragStart = { o ->
+                            dragIndex = latestBands.indices.minByOrNull { i ->
+                                val b = latestBands[i]
+                                val dx = xOf(b.freq) - o.x
+                                val dy = yOf(b.gainDb) - o.y
+                                dx * dx + dy * dy
+                            } ?: -1
+                            if (dragIndex >= 0) selected = dragIndex
+                        },
+                        onDragEnd = { dragIndex = -1 },
+                        onDragCancel = { dragIndex = -1 },
+                        onDrag = { change, _ ->
+                            val i = dragIndex
+                            if (i >= 0) {
+                                val pos = change.position
+                                val f = 10f.pow(logMin + (pos.x / size.width).coerceIn(0f, 1f) * (logMax - logMin))
+                                val g = ((0.5f - pos.y / size.height) * 2 * range)
+                                engine.setBand(i, latestBands[i].copy(freq = f, gainDb = (g * 2).roundToInt() / 2f))
+                            }
+                        }
+                    )
+                }
+        ) {
+            fun xOf(f: Float) = (kotlin.math.log10(f) - logMin) / (logMax - logMin) * size.width
+            fun yOf(g: Float) = (0.5f - g / (2 * range)) * size.height
+            // grid: 0 / ±6 / ±12 dB and 100 Hz · 1 kHz · 10 kHz
+            listOf(-12f, -6f, 0f, 6f, 12f).forEach { g ->
+                drawLine(
+                    Color.White.copy(alpha = if (g == 0f) 0.28f else 0.1f),
+                    Offset(0f, yOf(g)), Offset(size.width, yOf(g)), 1.dp.toPx()
+                )
+            }
+            listOf(100f, 1000f, 10000f).forEach { f ->
+                drawLine(Color.White.copy(alpha = 0.1f), Offset(xOf(f), 0f), Offset(xOf(f), size.height), 1.dp.toPx())
+            }
+            val curveColor = if (st.enabled) p.accent else p.muted
+            val path = androidx.compose.ui.graphics.Path()
+            freqs.forEachIndexed { i, f ->
+                val y = yOf(curve[i].coerceIn(-range, range))
+                if (i == 0) path.moveTo(xOf(f), y) else path.lineTo(xOf(f), y)
+            }
+            val fill = androidx.compose.ui.graphics.Path().apply {
+                addPath(path)
+                lineTo(size.width, yOf(0f)); lineTo(0f, yOf(0f)); close()
+            }
+            drawPath(fill, curveColor.copy(alpha = 0.18f))
+            drawPath(path, curveColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+            st.bands.forEachIndexed { i, b ->
+                val c = Offset(xOf(b.freq), yOf(b.gainDb.coerceIn(-range, range)))
+                val col = bandColors[i % bandColors.size]
+                drawCircle(col.copy(alpha = 0.3f), radius = if (i == selected) 16.dp.toPx() else 11.dp.toPx(), center = c)
+                drawCircle(col, radius = 6.dp.toPx(), center = c)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf("20", "100", "1k", "10k", "20k").forEach { Text(it, color = p.muted, fontSize = 9.sp) }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // ---- Band chips ----
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            st.bands.forEachIndexed { i, _ ->
+                val sel = i == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) bandColors[i % bandColors.size].copy(alpha = 0.3f) else p.surfaceElevated)
+                        .clickable { selected = i }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("${i + 1}", color = if (sel) p.ink else p.muted, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // ---- Selected band editor ----
+        st.bands.getOrNull(selected)?.let { b ->
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${formatHz(b.freq)} · ${"%+.1f".format(b.gainDb)} dB · Q ${"%.2f".format(b.q)}",
+                    color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                // Tap to cycle Bell → Low shelf → High shelf
+                Text(
+                    b.type.label,
+                    color = p.ink,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, p.muted, RoundedCornerShape(50))
+                        .clickable {
+                            val types = com.yurimusic.audio.YuriEqEngine.BandType.entries
+                            engine.setBand(selected, b.copy(type = types[(b.type.ordinal + 1) % types.size]))
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            EqSliderRow("Gain", b.gainDb, -12f..12f, p) { engine.setBand(selected, b.copy(gainDb = it)) }
+            EqSliderRow(
+                "Freq",
+                kotlin.math.log10(b.freq),
+                logMin..logMax,
+                p
+            ) { engine.setBand(selected, b.copy(freq = 10f.pow(it))) }
+            EqSliderRow("Q", b.q.toFloat(), 0.2f..8f, p) { engine.setBand(selected, b.copy(q = it.toDouble())) }
+        }
+
+        // ---- Preamp ----
+        EqSliderRow("Preamp", st.preampDb, -12f..6f, p) { engine.setPreamp(it) }
+        Spacer(Modifier.height(10.dp))
+
+        // ---- Presets ----
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Presets", color = p.muted, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Text(
+                "Reset",
+                color = p.accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                modifier = Modifier.clickable { engine.reset() }.padding(6.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1367,13 +1549,52 @@ private fun EqualizerPanel(
             EqualizerPreset.entries.forEach { preset ->
                 BrutalistChip(
                     label = preset.label,
-                    selected = selectedPreset == preset,
+                    selected = st.presetName == preset.label,
                     onClick = { onSelectPreset(preset) }
                 )
             }
         }
+
+        // ---- Credit ----
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "EQ engine by Equalizer314 (bearinmindcat) · GPL-3.0 — thank you! ♥",
+            color = p.muted,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { uriHandler.openUri("https://github.com/bearinmindcat/Equalizer314") }
+                .padding(vertical = 4.dp)
+        )
     }
 }
+
+@Composable
+private fun EqSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    p: com.yurimusic.ui.theme.YuriPalette,
+    onChange: (Float) -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = p.muted, fontSize = 11.sp, modifier = Modifier.width(52.dp))
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = p.accent,
+                activeTrackColor = p.accent,
+                inactiveTrackColor = p.ink.copy(alpha = 0.15f)
+            ),
+            modifier = Modifier.weight(1f).height(34.dp)
+        )
+    }
+}
+
+private fun formatHz(f: Float): String =
+    if (f >= 1000f) "%.1f kHz".format(f / 1000f) else "${f.roundToInt()} Hz"
 
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable

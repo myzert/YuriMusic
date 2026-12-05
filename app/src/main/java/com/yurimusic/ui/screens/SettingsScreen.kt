@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.NewReleases
@@ -583,6 +585,25 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 onClick = { DeviceSupport.openAppDetails(context) }
             )
         }
+
+        // ---------------- Credits ----------------
+        item { Header("Credits") }
+        item {
+            NavRow(
+                icon = Icons.Default.GraphicEq,
+                title = "Equalizer314 by bearinmindcat",
+                subtitle = "The parametric EQ engine (DynamicsProcessing). GPL-3.0. Thank you! ♥",
+                onClick = { openLink(context, "https://github.com/bearinmindcat/Equalizer314") }
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.Code,
+                title = "NewPipeExtractor",
+                subtitle = "YouTube stream extraction by Team NewPipe. GPL-3.0",
+                onClick = { openLink(context, "https://github.com/TeamNewPipe/NewPipeExtractor") }
+            )
+        }
     }
 
     confirm?.let { (question, action) ->
@@ -686,5 +707,14 @@ private fun NavRow(
             Spacer(modifier = Modifier.width(4.dp))
         }
         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = p.muted)
+    }
+}
+
+private fun openLink(context: android.content.Context, url: String) {
+    runCatching {
+        context.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }

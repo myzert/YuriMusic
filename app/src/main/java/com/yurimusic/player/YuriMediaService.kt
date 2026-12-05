@@ -202,9 +202,12 @@ class YuriMediaService : MediaSessionService() {
 
         phoneEffectsEnabled = com.yurimusic.data.local.LocalLibraryStore(this).getFlag("phone_effects", true)
         openEffectSession(exoPlayer.audioSessionId)
+        // Parametric EQ (Equalizer314 engine) on our own audio session only
+        com.yurimusic.audio.YuriEqEngine.attach(this, exoPlayer.audioSessionId)
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 openEffectSession(audioSessionId)
+                com.yurimusic.audio.YuriEqEngine.attach(this@YuriMediaService, audioSessionId)
             }
 
             // New song (or its title/cover arrived): redraw the notification right away so it
@@ -376,6 +379,7 @@ class YuriMediaService : MediaSessionService() {
 
     override fun onDestroy() {
         widgetHandler.removeCallbacksAndMessages(null)
+        com.yurimusic.audio.YuriEqEngine.release()
         closeEffectSession()
         instance = null
         actionDelegate = null

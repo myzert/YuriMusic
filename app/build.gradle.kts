@@ -50,8 +50,10 @@ android {
         applicationId = "com.yurimusic"
         minSdk = 29 
         targetSdk = 36  
-        versionCode = 1
-        versionName = "1.0"
+        // CI passes -PappVersionName=1.2.0 -PappVersionCode=<run number> from the release tag,
+        // so the in-app updater can compare versions. Local builds stay 1 / "1.0".
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.0"
         
         vectorDrawables { 
             useSupportLibrary = true

@@ -118,6 +118,8 @@ class MainActivity : ComponentActivity() {
     ) { _ -> }
 
     private val pendingDeepLink = mutableStateOf<String?>(null)
+    /** Set when the "update available" notification is tapped. */
+    private val pendingOpenUpdate = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,7 +166,9 @@ class MainActivity : ComponentActivity() {
                         YuriMusicRoot(
                             vm = vm,
                             pendingLink = pendingDeepLink.value,
-                            onConsumeLink = { pendingDeepLink.value = null }
+                            onConsumeLink = { pendingDeepLink.value = null },
+                            openUpdate = pendingOpenUpdate.value,
+                            onConsumeOpenUpdate = { pendingOpenUpdate.value = false }
                         )
                         var showSplash by remember { mutableStateOf(!splashShown) }
                         if (showSplash) {
@@ -192,6 +196,11 @@ class MainActivity : ComponentActivity() {
 
     private fun extractDeepLink(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(com.yurimusic.update.UpdateManager.EXTRA_OPEN_UPDATE, false)) {
+            intent.removeExtra(com.yurimusic.update.UpdateManager.EXTRA_OPEN_UPDATE)
+            pendingOpenUpdate.value = true
+            return
+        }
         val url = when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { txt ->
@@ -209,10 +218,33 @@ class MainActivity : ComponentActivity() {
 private fun YuriMusicRoot(
     vm: MainViewModel,
     pendingLink: String?,
-    onConsumeLink: () -> Unit
+    onConsumeLink: () -> Unit,
+    openUpdate: Boolean = false,
+    onConsumeOpenUpdate: () -> Unit = {}
 ) {
     val p = LocalYuriPalette.current
     val context = LocalContext.current
+    val updateState by vm.updateState.collectAsState()
+    val autoCheckUpdates by vm.autoCheckUpdates.collectAsState()
+    val updateNotifications by vm.updateNotifications.collectAsState()
+    val showUpdatePopup by vm.showUpdatePopup.collectAsState()
+    LaunchedEffect(openUpdate) {
+        if (openUpdate) {
+            vm.openUpdatePopup()
+            onConsumeOpenUpdate()
+        }
+    }
+    if (showUpdatePopup) {
+        com.yurimusic.ui.components.UpdatePopup(
+            state = updateState,
+            currentVersion = com.yurimusic.update.UpdateManager.installedVersion(context),
+            onUpdate = vm::startUpdate,
+            onCancelDownload = vm::cancelUpdateDownload,
+            onLater = vm::dismissUpdatePopup,
+            onSkip = vm::skipThisUpdate,
+            onOpenReleasePage = { url -> com.yurimusic.update.UpdateManager.openReleasePage(context, url) }
+        )
+    }
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -514,7 +546,10 @@ private fun YuriMusicRoot(
                             pauseOnDisconnect = pauseOnDisconnect,
                             pauseForOtherApps = pauseForOtherApps,
                             keepScreenOn = keepScreenOn,
-                            phoneEffects = phoneEffects
+                            phoneEffects = phoneEffects,
+                            updateState = updateState,
+                            autoCheckUpdates = autoCheckUpdates,
+                            updateNotifications = updateNotifications
                         ),
                         actions = com.yurimusic.ui.screens.SettingsActions(
                             onBack = { showSettings = false },
@@ -537,7 +572,11 @@ private fun YuriMusicRoot(
                             onClearSearchHistory = vm::clearSearchHistory,
                             onClearListeningHistory = vm::clearListeningHistory,
                             audioSessionId = { vm.getExoPlayer()?.audioSessionId },
-                            onSetPhoneEffects = vm::setPhoneEffects
+                            onSetPhoneEffects = vm::setPhoneEffects,
+                            onCheckForUpdates = { vm.checkForUpdates(manual = true) },
+                            onOpenUpdate = vm::openUpdatePopup,
+                            onSetAutoCheckUpdates = vm::setAutoCheckUpdates,
+                            onSetUpdateNotifications = vm::setUpdateNotifications
                         )
                     )
                 } else if (artistProfile != null) {

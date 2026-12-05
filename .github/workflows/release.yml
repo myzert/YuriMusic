@@ -67,7 +67,13 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Release & Debug APKs
-        run: ./gradlew assembleRelease assembleDebug --no-daemon
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          VERSION="${TAG#v}"
+          # versionCode must always grow so Android accepts the update; 100+run number stays above local builds
+          CODE=$((100 + ${{ github.run_number }}))
+          echo "Building version $VERSION (code $CODE)"
+          ./gradlew assembleRelease assembleDebug --no-daemon -PappVersionName="$VERSION" -PappVersionCode="$CODE"
 
       - name: Prepare release assets
         id: assets

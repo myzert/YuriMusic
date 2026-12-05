@@ -306,10 +306,145 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
 
+    // --- In-app updates (GitHub Releases) ---
+    private val _updateState = MutableStateFlow<com.yurimusic.update.UpdateState>(com.yurimusic.update.UpdateState.Idle)
+    val updateState: StateFlow<com.yurimusic.update.UpdateState> = _updateState.asStateFlow()
+    private val _showUpdatePopup = MutableStateFlow(false)
+    val showUpdatePopup: StateFlow<Boolean> = _showUpdatePopup.asStateFlow()
+    private val _autoCheckUpdates = MutableStateFlow(com.yurimusic.update.UpdateManager.isAutoCheck(application))
+    val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
+    private val _updateNotifications = MutableStateFlow(com.yurimusic.update.UpdateManager.isNotifyEnabled(application))
+    val updateNotifications: StateFlow<Boolean> = _updateNotifications.asStateFlow()
+    private var updateJob: Job? = null
+
+    /** Manual = from Settings ("Check for updates"); automatic = on app start, at most every 3 h. */
+    fun checkForUpdates(manual: Boolean = true) {
+        val app = getApplication<Application>()
+        val um = com.yurimusic.update.UpdateManager
+        if (!manual && !um.shouldAutoCheck(app)) return
+        val s = _updateState.value
+        if (s is com.yurimusic.update.UpdateState.Checking || s is com.yurimusic.update.UpdateState.Downloading) return
+        updateJob = viewModelScope.launch {
+            _updateState.value = com.yurimusic.update.UpdateState.Checking
+            val info = runCatching { um.fetchUpdate(app) }
+            info.onFailure {
+                _updateState.value = if (manual) com.yurimusic.update.UpdateState.Error("Couldn't check for updates. Check your connection.")
+                else com.yurimusic.update.UpdateState.Idle
+            }
+            info.onSuccess { found ->
+                if (found == null) {
+                    _updateState.value = com.yurimusic.update.UpdateState.UpToDate
+                    return@onSuccess
+                }
+                val ready = um.downloadedFile(app, found)
+                _updateState.value = if (ready != null) com.yurimusic.update.UpdateState.Ready(found, ready)
+                else com.yurimusic.update.UpdateState.Available(found)
+                if (manual) {
+                    _showUpdatePopup.value = true
+                } else if (!um.isSkipped(app, found.version)) {
+                    um.notifyIfNeeded(app, found)
+                    // Spotify-style promo popup when the app opens (max once a day per version)
+                    if (um.shouldShowPopup(app, found.version)) {
+                        um.markPopupShown(app, found.version)
+                        _showUpdatePopup.value = true
+                    }
+                }
+            }
+        }
+    }
+
+    /** Opened from the update notification. */
+    fun openUpdatePopup() {
+        when (_updateState.value) {
+            is com.yurimusic.update.UpdateState.Available,
+            is com.yurimusic.update.UpdateState.Downloading,
+            is com.yurimusic.update.UpdateState.Ready -> _showUpdatePopup.value = true
+            else -> checkForUpdates(manual = true)
+        }
+    }
+
+    fun dismissUpdatePopup() { _showUpdatePopup.value = false }
+
+    fun skipThisUpdate() {
+        val info = currentUpdateInfo() ?: return
+        com.yurimusic.update.UpdateManager.skipVersion(getApplication(), info.version)
+        com.yurimusic.update.UpdateManager.cancelNotification(getApplication())
+        _showUpdatePopup.value = false
+    }
+
+    private fun currentUpdateInfo(): com.yurimusic.update.UpdateInfo? = when (val s = _updateState.value) {
+        is com.yurimusic.update.UpdateState.Available -> s.info
+        is com.yurimusic.update.UpdateState.Downloading -> s.info
+        is com.yurimusic.update.UpdateState.Ready -> s.info
+        is com.yurimusic.update.UpdateState.Error -> s.info
+        else -> null
+    }
+
+    /** Download (with progress) then hand the APK to Android's installer. */
+    fun startUpdate() {
+        val app = getApplication<Application>()
+        val um = com.yurimusic.update.UpdateManager
+        val state = _updateState.value
+        if (state is com.yurimusic.update.UpdateState.Ready) { installUpdate(); return }
+        if (state is com.yurimusic.update.UpdateState.Downloading) return
+        val info = currentUpdateInfo() ?: return
+        updateJob = viewModelScope.launch {
+            _updateState.value = com.yurimusic.update.UpdateState.Downloading(info, 0f, 0L, info.apkSize)
+            runCatching {
+                um.download(app, info) { f, done, total ->
+                    _updateState.value = com.yurimusic.update.UpdateState.Downloading(info, f, done, total)
+                }
+            }.onSuccess { file ->
+                _updateState.value = com.yurimusic.update.UpdateState.Ready(info, file)
+                um.cancelNotification(app)
+                installUpdate()
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) {
+                    _updateState.value = com.yurimusic.update.UpdateState.Available(info)
+                } else {
+                    _updateState.value = com.yurimusic.update.UpdateState.Error("Download failed. Try again.", info)
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateJob?.cancel()
+        currentUpdateInfo()?.let { _updateState.value = com.yurimusic.update.UpdateState.Available(it) }
+    }
+
+    fun installUpdate() {
+        val app = getApplication<Application>()
+        val um = com.yurimusic.update.UpdateManager
+        val ready = _updateState.value as? com.yurimusic.update.UpdateState.Ready ?: return
+        if (!um.canInstall(app)) {
+            // First time: Android asks the user to allow installs from YuriMusic
+            um.openInstallPermission(app)
+            return
+        }
+        runCatching { um.install(app, ready.file) }
+            .onFailure { _updateState.value = com.yurimusic.update.UpdateState.Error("Couldn't open the installer.", ready.info) }
+    }
+
+    fun setAutoCheckUpdates(v: Boolean) {
+        _autoCheckUpdates.value = v
+        com.yurimusic.update.UpdateManager.setAutoCheck(getApplication(), v)
+    }
+
+    fun setUpdateNotifications(v: Boolean) {
+        _updateNotifications.value = v
+        com.yurimusic.update.UpdateManager.setNotifyEnabled(getApplication(), v)
+    }
+
     init {
         connectMediaService()
         loadHome()
         startProgressTicker()
+        // Look for a new version a few seconds after start-up (doesn't slow the launch)
+        viewModelScope.launch {
+            delay(4000)
+            checkForUpdates(manual = false)
+        }
         YuriMediaService.actionDelegate = object : YuriMediaService.NotificationActionDelegate {
             override fun onNotificationNext() {
                 playNext()

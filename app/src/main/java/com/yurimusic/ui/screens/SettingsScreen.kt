@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -105,7 +107,10 @@ data class SettingsState(
     val pauseOnDisconnect: Boolean,
     val pauseForOtherApps: Boolean,
     val keepScreenOn: Boolean,
-    val phoneEffects: Boolean = true
+    val phoneEffects: Boolean = true,
+    val updateState: com.yurimusic.update.UpdateState = com.yurimusic.update.UpdateState.Idle,
+    val autoCheckUpdates: Boolean = true,
+    val updateNotifications: Boolean = true
 )
 
 class SettingsActions(
@@ -126,7 +131,11 @@ class SettingsActions(
     val onClearSearchHistory: () -> Unit,
     val onClearListeningHistory: () -> Unit,
     val audioSessionId: () -> Int?,
-    val onSetPhoneEffects: (Boolean) -> Unit = {}
+    val onSetPhoneEffects: (Boolean) -> Unit = {},
+    val onCheckForUpdates: () -> Unit = {},
+    val onOpenUpdate: () -> Unit = {},
+    val onSetAutoCheckUpdates: (Boolean) -> Unit = {},
+    val onSetUpdateNotifications: (Boolean) -> Unit = {}
 )
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalCoilApi::class)
@@ -458,6 +467,109 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                     context.imageLoader.diskCache?.clear()
                 }
                 toast = "Image cache cleared"
+            }
+        }
+
+        // ---------------- Updates ----------------
+        item { Header("Updates") }
+        item {
+            val us = state.updateState
+            val lastCheck = com.yurimusic.update.UpdateManager.lastCheck(context)
+            val lastText = if (lastCheck <= 0L) "Never checked"
+            else "Last checked " + android.text.format.DateUtils.getRelativeTimeSpanString(
+                lastCheck, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS
+            )
+            val (title, subtitle, badge) = when (us) {
+                is com.yurimusic.update.UpdateState.Checking -> Triple("Checking for updates…", "Contacting GitHub", null)
+                is com.yurimusic.update.UpdateState.UpToDate -> Triple("You're up to date", "Version ${DeviceSupport.appVersion(context)} • $lastText", null)
+                is com.yurimusic.update.UpdateState.Available -> Triple("Update available: ${us.info.version}", "Tap to see what's new and install", "NEW")
+                is com.yurimusic.update.UpdateState.Downloading -> Triple(
+                    "Downloading ${us.info.version}…",
+                    if (us.progress >= 0f) "${(us.progress * 100).toInt()}% downloaded" else "Downloading",
+                    null
+                )
+                is com.yurimusic.update.UpdateState.Ready -> Triple("Update ${us.info.version} ready", "Tap to install", "INSTALL")
+                is com.yurimusic.update.UpdateState.Error -> Triple("Check for updates", us.message, null)
+                else -> Triple("Check for updates", "Version ${DeviceSupport.appVersion(context)} • $lastText", null)
+            }
+            val hasUpdate = us is com.yurimusic.update.UpdateState.Available ||
+                us is com.yurimusic.update.UpdateState.Downloading || us is com.yurimusic.update.UpdateState.Ready
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = us !is com.yurimusic.update.UpdateState.Checking) {
+                        if (hasUpdate) actions.onOpenUpdate() else actions.onCheckForUpdates()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (hasUpdate) p.accent else p.surfaceElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (us is com.yurimusic.update.UpdateState.Checking) {
+                        androidx.compose.material3.CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = if (hasUpdate) p.onAccent else p.ink,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(subtitle, color = if (us is com.yurimusic.update.UpdateState.Error) p.alertRed else p.muted, fontSize = 12.sp)
+                }
+                if (badge != null) {
+                    Text(
+                        badge,
+                        color = p.onAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(p.accent)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                } else if (us !is com.yurimusic.update.UpdateState.Checking) {
+                    Text(
+                        "Check",
+                        color = p.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(p.surfaceElevated)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+        item {
+            SwitchRow(
+                title = "Check automatically",
+                subtitle = "Look for a new version when the app opens",
+                checked = state.autoCheckUpdates,
+                onChange = actions.onSetAutoCheckUpdates
+            )
+        }
+        item {
+            SwitchRow(
+                title = "Update notifications",
+                subtitle = "Get a notification when a new version is out",
+                checked = state.updateNotifications,
+                onChange = actions.onSetUpdateNotifications
+            )
+        }
+        item {
+            NavRow(Icons.Default.NewReleases, "Release notes", "See every version on GitHub") {
+                com.yurimusic.update.UpdateManager.openReleasePage(context)
             }
         }
 

@@ -49,6 +49,10 @@ YuriMusic streams music and music videos from YouTube Music without ads, with a 
 - **Home-screen widget** with cover art, title, artist and previous / play-pause / next controls; it remembers the last song after a reboot.
 - Background-playback helper for phones with aggressive battery savers (vivo, Xiaomi and others).
 
+### Stay up to date
+- **In-app updates** from GitHub Releases: a poster notification and an in-app popup announce new versions, with release notes, download progress and one-tap install.
+- **Settings → Updates**: check for updates, automatic checks, update notifications, and release notes.
+
 ## Tech stack
 
 | Area | Technology |
@@ -105,6 +109,8 @@ Signing details are read from `release.properties` and a keystore, both of which
 | [`release.yml`](.github/workflows/release.yml) | A `v*` tag, or run manually | Builds the release APK and publishes a GitHub Release |
 
 To sign APKs in GitHub Actions, add these repository secrets under **Settings → Secrets and variables → Actions**: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Without them the workflow builds an unsigned release APK.
+
+The release workflow sets the app's `versionName` from the tag (`v1.2.0` → `1.2.0`) and a growing `versionCode`, which the in-app updater uses to detect new versions. Installed apps update to the APK signed with the same key: release builds to `-release.apk`, debug builds to `-debug.apk`.
 
 To publish a release:
 

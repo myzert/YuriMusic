@@ -217,6 +217,9 @@ private fun YuriMusicRoot(
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<YuriTrack?>(null) }
+    var openQueueSignal by remember { mutableStateOf(0) }
+    // Reset once the player closes, so opening it normally doesn't jump to the queue
+    LaunchedEffect(isPlayerExpanded) { if (!isPlayerExpanded) openQueueSignal = 0 }
     // Liked Songs / Recently played opened from Home or Library
     var libraryCollection by remember { mutableStateOf<String?>(null) }
 
@@ -382,7 +385,8 @@ private fun YuriMusicRoot(
             artworkBackground = artworkBackground,
             keepScreenOn = keepScreenOn,
             onOpenDevices = { com.yurimusic.util.DeviceSupport.openOutputSwitcher(context) },
-            outputName = outputName
+            outputName = outputName,
+            openQueueSignal = openQueueSignal
         )
     } else {
         Scaffold(
@@ -661,59 +665,44 @@ private fun YuriMusicRoot(
 
     // Track Options Dialog
     optionsTrack?.let { track ->
-        AlertDialog(
-            onDismissRequest = { optionsTrack = null },
-            containerColor = p.surface,
-            title = {
-                Text(
-                    text = track.title,
-                    color = p.ink,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        com.yurimusic.ui.components.SongOptionsSheet(
+            track = track,
+            isLiked = track.id in likedIds,
+            playlists = localPlaylists,
+            canOpenQueue = currentTrack != null,
+            onDismiss = { optionsTrack = null },
+            onToggleLike = { vm.toggleLike(track) },
+            onAddToPlaylist = { pl ->
+                vm.addTrackToPlaylist(pl.id, track)
+                android.widget.Toast.makeText(context, "Added to ${pl.title}", android.widget.Toast.LENGTH_SHORT).show()
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionRow(icon = Icons.Default.Queue, label = "Play next") {
-                        vm.playNextInQueue(track)
-                        optionsTrack = null
-                    }
-                    OptionRow(icon = Icons.Default.PlaylistAdd, label = "Add to queue") {
-                        vm.addToQueue(track)
-                        optionsTrack = null
-                    }
-                    OptionRow(icon = Icons.Default.Share, label = "Share") {
-                        val shareUrl = "https://music.youtube.com/watch?v=${track.id}"
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "🎵 *${track.title}* — ${track.artist}\nListen on YuriMusic:\n$shareUrl"
-                            )
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share ${track.title}"))
-                        optionsTrack = null
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Add to playlist",
-                        color = p.muted,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                    localPlaylists.forEach { pl ->
-                        OptionRow(icon = Icons.Default.LibraryMusic, label = pl.title) {
-                            vm.addTrackToPlaylist(pl.id, track)
-                            optionsTrack = null
-                        }
-                    }
-                }
+            onCreatePlaylistWithSong = { name ->
+                vm.createPlaylistWithTrack(name, track)
+                android.widget.Toast.makeText(context, "Added to $name", android.widget.Toast.LENGTH_SHORT).show()
             },
-            confirmButton = {
-                TextButton(onClick = { optionsTrack = null }) {
-                    Text("Close", color = p.ink, fontWeight = FontWeight.SemiBold)
+            onAddToQueue = {
+                vm.addToQueue(track)
+                android.widget.Toast.makeText(context, "Added to queue", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onPlayNext = {
+                vm.playNextInQueue(track)
+                android.widget.Toast.makeText(context, "Playing next", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onOpenQueue = {
+                isPlayerExpanded = true
+                openQueueSignal++
+            },
+            onGoToArtist = {
+                isPlayerExpanded = false
+                vm.openArtistProfile(track.artist)
+            },
+            onShare = {
+                val shareUrl = "https://music.youtube.com/watch?v=${track.id}"
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$shareUrl")
                 }
+                context.startActivity(Intent.createChooser(sendIntent, "Share ${track.title}"))
             }
         )
     }

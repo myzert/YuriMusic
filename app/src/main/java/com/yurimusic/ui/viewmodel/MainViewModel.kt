@@ -736,6 +736,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _localPlaylists.value = store.createPlaylist(title)
     }
 
+    /** "New playlist" from a song's menu: create it and put the song in it. */
+    fun createPlaylistWithTrack(title: String, track: YuriTrack) {
+        val before = _localPlaylists.value.map { it.id }.toSet()
+        val updated = store.createPlaylist(title)
+        _localPlaylists.value = updated
+        updated.firstOrNull { it.id !in before }?.let { addTrackToPlaylist(it.id, track) }
+    }
+
     fun deletePlaylist(playlistId: String) {
         _localPlaylists.value = store.deletePlaylist(playlistId)
         if (_openedPlaylist.value?.id == playlistId) {

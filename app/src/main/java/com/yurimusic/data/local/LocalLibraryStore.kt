@@ -252,7 +252,7 @@ class LocalLibraryStore(context: Context) {
         }
     }
 
-    fun createPlaylist(title: String, subtitle: String = "CUSTOM // GREEN YURI"): List<YuriPlaylist> {
+    fun createPlaylist(title: String, subtitle: String = "Playlist"): List<YuriPlaylist> {
         val current = getPlaylists().toMutableList()
         val id = "local_${System.currentTimeMillis()}"
         current.add(
@@ -260,7 +260,7 @@ class LocalLibraryStore(context: Context) {
             YuriPlaylist(
                 id = id,
                 browseId = id,
-                title = title.trim().ifBlank { "NEW MIXTAPE" },
+                title = title.trim().ifBlank { "My playlist" },
                 subtitle = subtitle,
                 isLocal = true
             )

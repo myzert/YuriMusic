@@ -226,7 +226,8 @@ fun FullPlayerSheet(
     artworkBackground: Boolean = true,
     keepScreenOn: Boolean = false,
     onOpenDevices: () -> Unit = {},
-    outputName: String = ""
+    outputName: String = "",
+    openQueueSignal: Int = 0
 ) {
     val hostView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(keepScreenOn) {
@@ -234,6 +235,10 @@ fun FullPlayerSheet(
         onDispose { hostView.keepScreenOn = false }
     }
     var activePanel by remember { mutableStateOf(PlayerPanelTab.NONE) }
+    // "Go to queue" from a song menu opens the queue directly
+    androidx.compose.runtime.LaunchedEffect(openQueueSignal) {
+        if (openQueueSignal > 0) activePanel = PlayerPanelTab.QUEUE
+    }
     var showTopMenu by remember { mutableStateOf(false) }
     var activePopup by remember { mutableStateOf(PlayerPopupType.NONE) }
     var isVideoFullscreen by remember { mutableStateOf(false) }

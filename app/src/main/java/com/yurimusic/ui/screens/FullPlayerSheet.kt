@@ -82,6 +82,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -265,6 +268,24 @@ fun FullPlayerSheet(
     }
 
     if (isVideoFullscreen && playerMode == PlayerMode.VIDEO && exoPlayer != null) {
+        // Like Spotify / YouTube: fullscreen video turns landscape and hides the system bars.
+        androidx.activity.compose.BackHandler { isVideoFullscreen = false }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            var c: android.content.Context? = context
+            while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+            val activity = c as? android.app.Activity
+            val previous = activity?.requestedOrientation
+            activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val bars = activity?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+            bars?.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                activity?.requestedOrientation =
+                    previous ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                bars?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -320,6 +341,11 @@ fun FullPlayerSheet(
             .background(p.background)
     ) {
         val pageHeight = maxHeight
+        val navBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .asPaddingValues().calculateBottomPadding()
+        // Spotify: the player is a bit shorter than the screen, so the top of the lyrics
+        // card peeks in below the controls and invites you to scroll down.
+        val lyricsPeek = 56.dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -341,9 +367,8 @@ fun FullPlayerSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(pageHeight)
+                    .height(pageHeight - lyricsPeek - navBottom)
                     .statusBarsPadding()
-                    .navigationBarsPadding()
                     .padding(horizontal = 22.dp, vertical = 6.dp)
             ) {
                 // ---------- Top bar: ⌄  PLAYING FROM …  ⋮ ----------
@@ -614,58 +639,18 @@ fun FullPlayerSheet(
                     .padding(horizontal = 14.dp)
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // ---- Lyrics preview card ----
-                val lyricLines = remember(syncedLyrics, lyricsText) {
-                    if (syncedLyrics.isNotEmpty()) syncedLyrics.map { it.text }
-                    else lyricsText?.lines()?.filter { it.isNotBlank() }.orEmpty()
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(artColor)
-                        .clickable { activePanel = PlayerPanelTab.LYRICS }
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (syncedLyrics.isNotEmpty()) "Lyrics" else "Lyrics preview",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            "Show lyrics",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.Black.copy(alpha = 0.25f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    when {
-                        isLyricsLoading -> CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                        lyricLines.isEmpty() -> Text("Lyrics aren't available for this song.", color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
-                        else -> {
-                            val start = if (activeLyricIdx >= 0) (activeLyricIdx - 1).coerceAtLeast(0) else 0
-                            lyricLines.drop(start).take(6).forEachIndexed { i, line ->
-                                val idx = start + i
-                                val c = when {
-                                    syncedLyrics.isEmpty() || idx == activeLyricIdx -> Color.White
-                                    idx < activeLyricIdx -> Color.White.copy(alpha = 0.7f)
-                                    else -> Color.Black.copy(alpha = 0.55f)
-                                }
-                                Text(line, color = c, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.padding(vertical = 3.dp))
-                            }
-                        }
-                    }
-                }
+                // ---- Lyrics card (Spotify): live, follows the song ----
+                SpotifyLyricsCard(
+                    syncedLyrics = syncedLyrics,
+                    plainLyrics = lyricsText,
+                    activeIdx = activeLyricIdx,
+                    isLoading = isLyricsLoading,
+                    cardColor = artColor,
+                    onOpen = { activePanel = PlayerPanelTab.LYRICS },
+                    onSeek = onSeek
+                )
 
                 // ---- Up next card ----
                 val upNext = queue.drop(currentIndex + 1).take(3)
@@ -1684,4 +1669,157 @@ private fun formatMs(ms: Long): String {
     val min = totalSec / 60L
     val sec = totalSec % 60L
     return String.format("%d:%02d", min, sec)
+}
+
+/**
+ * Spotify's lyrics card below the player: a fixed-height card in the cover colour whose
+ * lyrics scroll by themselves with the song (active line white, sung lines dimmed,
+ * upcoming lines dark), with an expand button and a "Show lyrics" button at the bottom.
+ * Tap a line to jump there; tap anywhere else to open the full-screen lyrics.
+ */
+@Composable
+private fun SpotifyLyricsCard(
+    syncedLyrics: List<LyricLine>,
+    plainLyrics: String?,
+    activeIdx: Int,
+    isLoading: Boolean,
+    cardColor: Color,
+    onOpen: () -> Unit,
+    onSeek: (Long) -> Unit
+) {
+    val lines = remember(syncedLyrics, plainLyrics) {
+        if (syncedLyrics.isNotEmpty()) syncedLyrics.map { it.text }
+        else plainLyrics?.lines()?.filter { it.isNotBlank() }.orEmpty()
+    }
+    val synced = syncedLyrics.isNotEmpty()
+    val listState = rememberLazyListState()
+
+    // Glide the active line to the top of the card, like Spotify.
+    LaunchedEffect(activeIdx, lines.size) {
+        if (!synced || activeIdx < 0) return@LaunchedEffect
+        val target = (activeIdx - 1).coerceAtLeast(0)
+        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+        if (item != null) {
+            listState.animateScrollBy(
+                item.offset.toFloat(),
+                tween(durationMillis = 650, easing = FastOutSlowInEasing)
+            )
+        } else {
+            listState.animateScrollToItem(target)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(380.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(cardColor)
+            .clickable { onOpen() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (synced) "Lyrics" else "Lyrics preview",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onOpen) {
+                Icon(
+                    Icons.Default.OpenInFull,
+                    contentDescription = "Open lyrics",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .padding(7.dp)
+                )
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                isLoading -> CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.align(Alignment.Center).size(26.dp)
+                )
+                lines.isEmpty() -> Text(
+                    "Lyrics aren't available for this song.",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp)
+                )
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        userScrollEnabled = false, // the page itself scrolls; the card follows the song
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 80.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(lines) { idx, line ->
+                            val target = when {
+                                !synced || idx == activeIdx -> Color.White
+                                idx < activeIdx -> Color.White.copy(alpha = 0.65f)
+                                else -> Color.Black.copy(alpha = 0.6f)
+                            }
+                            val color by animateColorAsState(target, tween(450), label = "card_lyric_color")
+                            val scale by animateFloatAsState(
+                                if (!synced || idx == activeIdx) 1f else 0.96f,
+                                spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow),
+                                label = "card_lyric_scale"
+                            )
+                            Text(
+                                text = line,
+                                color = color,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                                lineHeight = 29.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        transformOrigin = TransformOrigin(0f, 0.5f)
+                                    }
+                                    .clickable(enabled = synced) {
+                                        syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
+                                    }
+                            )
+                        }
+                    }
+                    // Fade the bottom into the card colour, with Spotify's "Show lyrics" button.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(90.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, cardColor)))
+                    )
+                    Text(
+                        "Show lyrics",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White)
+                            .clickable { onOpen() }
+                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
 }

@@ -44,6 +44,20 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
@@ -120,10 +134,12 @@ fun SearchScreen(
     onTrackOptions: (YuriTrack) -> Unit,
     isPlaying: Boolean = false,
     onRemoveHistory: (String) -> Unit = {},
-    onClearHistory: () -> Unit = {}
+    onClearHistory: () -> Unit = {},
+    onPlayVideoUrl: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> }
 ) {
     val p = LocalYuriPalette.current
     val focus = LocalFocusManager.current
+    var showVideoUrlDialog by remember { mutableStateOf(false) }
     val hasResults = results.tracks.isNotEmpty() || results.playlists.isNotEmpty() || results.artists.isNotEmpty()
     val showSuggestions = query.isNotBlank() && suggestions.isNotEmpty() && !isSearching
 
@@ -132,15 +148,57 @@ fun SearchScreen(
         onSearch(q)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // ---------- Title + search bar ----------
-        Text(
-            text = "Search",
-            color = p.ink,
-            fontWeight = FontWeight.Bold,
-            fontSize = 24.sp,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+    if (showVideoUrlDialog) {
+        PlayVideoUrlDialog(
+            onDismiss = { showVideoUrlDialog = false },
+            onPlay = { url, onResult ->
+                onPlayVideoUrl(url) { ok, msg ->
+                    if (ok) showVideoUrlDialog = false
+                    onResult(ok, msg)
+                }
+            }
         )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // ---------- Title + Play Video URL button + search bar ----------
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Search",
+                color = p.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(p.surfaceElevated)
+                    .border(1.dp, p.border, RoundedCornerShape(50))
+                    .clickable { showVideoUrlDialog = true }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Videocam,
+                    contentDescription = "Play Video URL",
+                    tint = p.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Video URL",
+                    color = p.ink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
         SearchBar(
             query = query,
             onQueryChange = onQueryChange,
@@ -671,4 +729,147 @@ private fun ResultHeader(text: String) {
         fontSize = 20.sp,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)
     )
+}
+
+@Composable
+private fun PlayVideoUrlDialog(
+    onDismiss: () -> Unit,
+    onPlay: (String, (Boolean, String) -> Unit) -> Unit
+) {
+    val p = LocalYuriPalette.current
+    val clipboard = LocalClipboardManager.current
+    var url by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(p.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(vertical = 8.dp)
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, "Close", tint = p.ink)
+                }
+                Text("Play Video via URL", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Watch or listen via URL", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 26.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Paste a YouTube or direct video URL (for stories, podcasts, or any video). URL is required.",
+                color = p.muted,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surface)
+                    .border(
+                        1.dp,
+                        if (errorMsg != null) p.alertRed else if (url.isNotBlank()) p.accent else p.border,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Link,
+                    null,
+                    tint = if (url.isNotBlank()) p.accent else p.muted,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+                    if (url.isEmpty()) {
+                        Text("https://youtu.be/... or https://youtube.com/watch?v=...", color = p.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BasicTextField(
+                        value = url,
+                        onValueChange = { url = it; errorMsg = null },
+                        singleLine = true,
+                        textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
+                        cursorBrush = SolidColor(p.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = {
+                            onPlay(url.trim()) { ok, msg -> if (!ok) errorMsg = msg }
+                        }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (url.isEmpty()) {
+                    Text(
+                        "Paste",
+                        color = p.ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(p.surfaceElevated)
+                            .clickable {
+                                clipboard.getText()?.text?.trim()?.let {
+                                    url = it
+                                    errorMsg = null
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                } else {
+                    IconButton(onClick = { url = ""; errorMsg = null }) {
+                        Icon(Icons.Default.Close, "Clear", tint = p.muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (errorMsg != null) {
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.alertRed.copy(alpha = 0.15f))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.ErrorOutline, null, tint = p.alertRed)
+                    Spacer(Modifier.width(10.dp))
+                    Text(errorMsg!!, color = p.ink, fontSize = 13.sp)
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+            val canPlay = url.isNotBlank()
+            Box(Modifier.fillMaxWidth().padding(bottom = 16.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Play Video",
+                    color = if (canPlay) p.onAccent else p.muted,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .then(
+                            if (canPlay) Modifier.background(p.accent)
+                            else Modifier.border(1.dp, p.muted, RoundedCornerShape(50))
+                        )
+                        .clickable {
+                            onPlay(url.trim()) { ok, msg -> if (!ok) errorMsg = msg }
+                        }
+                        .padding(horizontal = 32.dp, vertical = 13.dp)
+                )
+            }
+        }
+    }
 }

@@ -44,30 +44,46 @@ object PlaylistImporterAndLyrics {
         .build()
 
     suspend fun importFromUrl(rawUrl: String): YuriPlaylist? = withContext(Dispatchers.IO) {
-        val url = rawUrl.trim()
+        var url = rawUrl.trim()
         if (url.isBlank()) return@withContext null
+
+        // Resolve short/redirect links (spotify.link, deezer.page.link, etc.)
+        if (url.contains("spotify.link", ignoreCase = true) ||
+            url.contains("deezer.page.link", ignoreCase = true) ||
+            url.contains("dzr.page.link", ignoreCase = true)
+        ) {
+            url = resolveRedirectUrl(url) ?: url
+        }
 
         return@withContext when {
             url.contains("youtube.com", ignoreCase = true) ||
-                url.contains("youtu.be", ignoreCase = true) -> importYouTubePlaylist(url)
+                url.contains("youtu.be", ignoreCase = true) -> importYouTubePlaylistOrAlbum(url)
 
-            url.contains("deezer.com", ignoreCase = true) -> importDeezerPlaylist(url)
+            url.contains("deezer.com", ignoreCase = true) -> importDeezerPlaylistOrAlbum(url)
 
-            url.contains("spotify.com", ignoreCase = true) -> importSpotifyPlaylist(url)
+            url.contains("spotify.com", ignoreCase = true) -> importSpotifyPlaylistOrAlbum(url)
 
             else -> {
-                // Maybe user pasted a raw YT playlist ID like PL...
-                if (url.startsWith("PL") || url.startsWith("OLAK") || url.startsWith("RD")) {
-                    YouTubeMusicClient.getPlaylistTracks(url)?.copy(isLocal = true)
+                // Maybe user pasted a raw YT playlist or album browse ID (PL..., OLAK..., RD..., MPRE..., VL...)
+                if (url.startsWith("PL") || url.startsWith("OLAK") || url.startsWith("RD") ||
+                    url.startsWith("MPRE") || url.startsWith("VL")
+                ) {
+                    YouTubeMusicClient.getPlaylistTracks(url)?.takeIf { it.tracks.isNotEmpty() }?.copy(isLocal = true)
                 } else null
             }
         }
     }
 
-    private suspend fun importYouTubePlaylist(url: String): YuriPlaylist? {
+    private suspend fun importYouTubePlaylistOrAlbum(url: String): YuriPlaylist? {
         val listMatch = Regex("[?&]list=([a-zA-Z0-9_-]+)").find(url)
-        val listId = listMatch?.groupValues?.getOrNull(1) ?: return null
-        val remote = YouTubeMusicClient.getPlaylistTracks(listId) ?: return null
+        val browseMatch = Regex("/browse/([a-zA-Z0-9_-]+)").find(url)
+        val targetId = listMatch?.groupValues?.getOrNull(1)
+            ?: browseMatch?.groupValues?.getOrNull(1)
+            ?: return null
+
+        val remote = YouTubeMusicClient.getPlaylistTracks(targetId)
+            ?.takeIf { it.tracks.isNotEmpty() }
+            ?: return null
         return remote.copy(
             id = "imp_yt_${System.currentTimeMillis()}",
             subtitle = "Imported from YouTube • ${remote.tracks.size} tracks",
@@ -75,22 +91,34 @@ object PlaylistImporterAndLyrics {
         )
     }
 
-    private suspend fun importDeezerPlaylist(url: String): YuriPlaylist? {
-        val idMatch = Regex("playlist/(\\d+)").find(url)
-        val playlistId = idMatch?.groupValues?.getOrNull(1) ?: return null
-        val jsonStr = httpGet("https://api.deezer.com/playlist/$playlistId") ?: return null
+    private suspend fun importDeezerPlaylistOrAlbum(url: String): YuriPlaylist? {
+        val playlistMatch = Regex("playlist/(\\d+)").find(url)
+        val albumMatch = Regex("album/(\\d+)").find(url)
+        val isAlbum = playlistMatch == null && albumMatch != null
+        val targetId = playlistMatch?.groupValues?.getOrNull(1)
+            ?: albumMatch?.groupValues?.getOrNull(1)
+            ?: return null
+
+        val endpoint = if (isAlbum) "album" else "playlist"
+        val jsonStr = httpGet("https://api.deezer.com/$endpoint/$targetId") ?: return null
         val json = JSONObject(jsonStr)
-        val title = json.optString("title", "Deezer Playlist")
-        val cover = json.optString("picture_big", json.optString("picture_medium", ""))
+        if (json.has("error")) return null
+        val title = json.optString("title", if (isAlbum) "Deezer Album" else "Deezer Playlist")
+        val cover = json.optString(
+            "cover_big",
+            json.optString("picture_big", json.optString("cover_medium", json.optString("picture_medium", "")))
+        )
+        val albumArtist = json.optJSONObject("artist")?.optString("name", "") ?: ""
         val dataArr = json.optJSONObject("tracks")?.optJSONArray("data") ?: return null
 
         val queries = mutableListOf<Pair<String, String>>()
         for (i in 0 until dataArr.length().coerceAtMost(8000)) {
             val item = dataArr.optJSONObject(i) ?: continue
             val tTitle = item.optString("title", "")
-            val tArtist = item.optJSONObject("artist")?.optString("name", "") ?: ""
+            val tArtist = (item.optJSONObject("artist")?.optString("name", "") ?: "").ifBlank { albumArtist }
             if (tTitle.isNotBlank()) queries.add(tTitle to tArtist)
         }
+        if (queries.isEmpty()) return null
 
         val matched = matchTracksOnYTMusic(queries)
         return YuriPlaylist(
@@ -103,12 +131,18 @@ object PlaylistImporterAndLyrics {
         )
     }
 
-    private suspend fun importSpotifyPlaylist(url: String): YuriPlaylist? {
-        val idMatch = Regex("playlist/([a-zA-Z0-9]+)").find(url)
-        val playlistId = idMatch?.groupValues?.getOrNull(1) ?: return null
-        val html = httpGet("https://open.spotify.com/embed/playlist/$playlistId") ?: return null
+    private suspend fun importSpotifyPlaylistOrAlbum(url: String): YuriPlaylist? {
+        val playlistMatch = Regex("playlist/([a-zA-Z0-9]+)").find(url)
+        val albumMatch = Regex("album/([a-zA-Z0-9]+)").find(url)
+        val isAlbum = playlistMatch == null && albumMatch != null
+        val targetId = playlistMatch?.groupValues?.getOrNull(1)
+            ?: albumMatch?.groupValues?.getOrNull(1)
+            ?: return null
 
-        var playlistTitle = "Spotify Playlist"
+        val type = if (isAlbum) "album" else "playlist"
+        val html = httpGet("https://open.spotify.com/embed/$type/$targetId") ?: return null
+
+        var playlistTitle = if (isAlbum) "Spotify Album" else "Spotify Playlist"
         var cover = ""
         val queries = mutableListOf<Pair<String, String>>()
 
@@ -125,13 +159,14 @@ object PlaylistImporterAndLyrics {
                     ?.optJSONObject("entity")
                 if (entity != null) {
                     playlistTitle = entity.optString("name", entity.optString("title", playlistTitle))
-                    cover = entity.optString("coverArt", "")
+                    cover = extractSpotifyCover(entity)
+                    val albumArtist = entity.optString("subtitle", "")
                     val trackList = entity.optJSONArray("trackList")
                     if (trackList != null) {
                         for (i in 0 until trackList.length().coerceAtMost(8000)) {
                             val t = trackList.optJSONObject(i) ?: continue
-                            val tTitle = t.optString("title", "")
-                            val tArtist = t.optString("subtitle", "")
+                            val tTitle = t.optString("title", t.optString("name", ""))
+                            val tArtist = t.optString("subtitle", "").ifBlank { albumArtist }
                             if (tTitle.isNotBlank()) queries.add(tTitle to tArtist)
                         }
                     }
@@ -142,7 +177,7 @@ object PlaylistImporterAndLyrics {
 
         if (queries.isEmpty()) {
             // Fallback to oEmbed title
-            val oembed = httpGet("https://open.spotify.com/oembed?url=https://open.spotify.com/playlist/$playlistId")
+            val oembed = httpGet("https://open.spotify.com/oembed?url=https://open.spotify.com/$type/$targetId")
             if (oembed != null) {
                 val oj = JSONObject(oembed)
                 playlistTitle = oj.optString("title", playlistTitle)
@@ -169,6 +204,34 @@ object PlaylistImporterAndLyrics {
             tracks = matched,
             isLocal = true
         )
+    }
+
+    private fun extractSpotifyCover(entity: JSONObject): String {
+        val raw = entity.opt("coverArt")
+        if (raw is String && raw.isNotBlank()) return raw
+        if (raw is JSONObject) {
+            val url = raw.optJSONArray("sources")?.optJSONObject(0)?.optString("url")
+            if (!url.isNullOrBlank()) return url
+        }
+        val vi = entity.optJSONObject("visualIdentity")
+            ?.optJSONArray("image")
+            ?.optJSONObject(0)
+            ?.optString("url")
+        return vi.orEmpty()
+    }
+
+    private fun resolveRedirectUrl(url: String): String? {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.request.url.toString()
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun matchTracksOnYTMusic(queries: List<Pair<String, String>>): List<YuriTrack> =

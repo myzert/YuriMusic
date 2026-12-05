@@ -674,7 +674,13 @@ private fun YuriMusicRoot(
                             onTrackOptions = { optionsTrack = it },
                             isPlaying = isPlaying,
                             onRemoveHistory = vm::removeSearchHistoryItem,
-                            onClearHistory = vm::clearSearchHistory
+                            onClearHistory = vm::clearSearchHistory,
+                            onPlayVideoUrl = { url, onDone ->
+                                vm.playVideoFromUrl(url) { ok, msg ->
+                                    if (ok) isPlayerExpanded = true
+                                    onDone(ok, msg)
+                                }
+                            }
                         )
 
                         MainTab.PLAYLIST -> PlaylistScreen(

@@ -689,8 +689,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (url.isBlank()) return
 
         viewModelScope.launch {
-            // 1. Playlist links (YouTube, YT Music, Spotify, Deezer)
-            if (url.contains("list=", ignoreCase = true) || url.contains("/playlist/", ignoreCase = true)) {
+            // 1. Playlist or album links (YouTube, YT Music, Spotify, Deezer)
+            if (url.contains("list=", ignoreCase = true) ||
+                url.contains("/playlist/", ignoreCase = true) ||
+                url.contains("/album/", ignoreCase = true) ||
+                url.contains("/browse/MPRE", ignoreCase = true)
+            ) {
                 _isImportingPlaylist.value = true
                 val imported = PlaylistImporterAndLyrics.importFromUrl(url)
                 _isImportingPlaylist.value = false
@@ -700,7 +704,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onOpenLibrary()
                     playTrack(imported.tracks.first(), imported.tracks)
                 } else {
-                    _errorBanner.value = "Could not import playlist link"
+                    _errorBanner.value = "Could not import playlist or album link"
                 }
                 return@launch
             }
@@ -746,9 +750,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _localPlaylists.value = store.saveImportedPlaylist(imported)
                 onDone(true, "Imported \"${imported.title}\" (${imported.tracks.size} tracks)")
             } else {
-                onDone(false, "Could not import playlist. Check the YouTube, Spotify, or Deezer link.")
+                onDone(false, "Could not import playlist or album. Check the YouTube, Spotify, or Deezer link.")
             }
         }
+    }
+
+    /**
+     * Play a video strictly from a URL (e.g. YouTube stories, podcasts, or direct video links).
+     * Plain-text keyword searches are rejected so URL input is mandatory.
+     */
+    fun playVideoFromUrl(rawUrl: String, onDone: (Boolean, String) -> Unit) {
+        val url = rawUrl.trim()
+        if (url.isBlank() || (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))) {
+            onDone(false, "URL is required. Paste a valid YouTube or video URL.")
+            return
+        }
+
+        val ytId = YouTubeMusicClient.extractYouTubeVideoId(url)
+        if (!ytId.isNullOrBlank()) {
+            val videoTrack = YuriTrack(
+                id = ytId,
+                title = "Loading video...",
+                artist = "YouTube",
+                thumbnailUrl = "https://i.ytimg.com/vi/$ytId/hqdefault.jpg",
+                isVideo = true
+            )
+            playTrack(videoTrack, fromPlaylist = listOf(videoTrack))
+            onDone(true, "Playing video")
+            return
+        }
+
+        val lower = url.substringBefore("?").lowercase()
+        val isDirectMedia = lower.endsWith(".mp4") || lower.endsWith(".m3u8") ||
+            lower.endsWith(".webm") || lower.endsWith(".mkv") ||
+            lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
+            lower.endsWith(".ogg") || lower.endsWith(".wav")
+        if (isDirectMedia) {
+            val cleanName = url.substringAfterLast("/").substringBefore("?").ifBlank { "Video Stream" }
+            val directTrack = YuriTrack(
+                id = url,
+                title = cleanName,
+                artist = "Direct URL",
+                isVideo = true
+            )
+            playTrack(directTrack, fromPlaylist = listOf(directTrack))
+            onDone(true, "Playing video stream")
+            return
+        }
+
+        onDone(false, "Invalid video URL. Use a YouTube link (youtube.com / youtu.be) or direct media URL.")
     }
 
     // --- Home & Moods ---
@@ -1003,6 +1053,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             currentStreamResult = streams
+            val resolvedTrack = if (track.title.startsWith("Loading") && streams.title.isNotBlank()) {
+                track.copy(
+                    title = streams.title,
+                    artist = streams.artist.ifBlank { track.artist },
+                    thumbnailUrl = streams.thumbnailUrl.ifBlank { track.thumbnailUrl },
+                    durationSeconds = (streams.durationMs / 1000L).toInt().coerceAtLeast(track.durationSeconds)
+                ).also { updated ->
+                    _currentTrack.value = updated
+                    _queue.value = _queue.value.map { if (it.id == updated.id) updated else it }
+                }
+            } else {
+                track
+            }
             _hasVideoAvailable.value = streams.hasVideo
             if (!streams.hasVideo && _playerMode.value == PlayerMode.VIDEO) {
                 _playerMode.value = PlayerMode.AUDIO
@@ -1020,11 +1083,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (urlToPlay.isNullOrBlank()) {
                 resolvingStream = false
                 _isBuffering.value = false
-                skipUnplayable(track)
+                skipUnplayable(resolvedTrack)
                 return@launch
             }
 
-            playUrlOnController(urlToPlay, track, startPositionMs = 0L)
+            playUrlOnController(urlToPlay, resolvedTrack, startPositionMs = 0L)
         }
     }
 

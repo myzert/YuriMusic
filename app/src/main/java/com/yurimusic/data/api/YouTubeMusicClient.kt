@@ -496,6 +496,7 @@ object YouTubeMusicClient {
 
         var title = "YTM Playlist"
         var subtitle = ""
+        var albumArtist = ""
         var thumb = ""
         val tracks = mutableListOf<YuriTrack>()
 
@@ -516,6 +517,9 @@ object YouTubeMusicClient {
         if (headerObj != null) {
             title = extractRunsText(headerObj.optJSONObject("title")).ifBlank { title }
             subtitle = extractRunsText(headerObj.optJSONObject("subtitle"))
+            albumArtist = extractRunsText(headerObj.optJSONObject("straplineTextOne")).ifBlank {
+                artistFromSubtitle(subtitle).takeIf { it != "YT Music" }.orEmpty()
+            }
             thumb = extractThumbnail(headerObj.optJSONObject("thumbnail"))
         }
 
@@ -535,11 +539,21 @@ object YouTubeMusicClient {
                 val sec = secondarySection.optJSONObject(i) ?: continue
                 val shelf = sec.optJSONObject("musicPlaylistShelfRenderer")
                     ?: sec.optJSONObject("musicShelfRenderer")
+                    ?: sec.optJSONObject("itemSectionRenderer")
+                        ?.optJSONArray("contents")
+                        ?.optJSONObject(0)
+                        ?.let { it.optJSONObject("musicPlaylistShelfRenderer") ?: it.optJSONObject("musicShelfRenderer") }
                 val items = shelf?.optJSONArray("contents") ?: continue
                 for (j in 0 until items.length()) {
                     val item = items.optJSONObject(j)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
-                    parseResponsiveListItem(item, forceVideo = false)?.let {
-                        tracks.add(if (it.thumbnailUrl.isBlank()) it.copy(thumbnailUrl = thumb) else it)
+                    parseResponsiveListItem(item, forceVideo = false)?.let { parsed ->
+                        val withThumb = if (parsed.thumbnailUrl.isBlank()) parsed.copy(thumbnailUrl = thumb) else parsed
+                        val withArtist = if (albumArtist.isNotBlank() && (withThumb.artist.isBlank() || withThumb.artist == "YT Music")) {
+                            withThumb.copy(artist = albumArtist)
+                        } else {
+                            withThumb
+                        }
+                        tracks.add(withArtist)
                     }
                 }
             }
@@ -556,6 +570,18 @@ object YouTubeMusicClient {
         )
     }
 
+    fun extractYouTubeVideoId(rawUrl: String): String? {
+        val url = rawUrl.trim()
+        if (url.isBlank()) return null
+        val isHttpUrl = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        if (!isHttpUrl) return null
+        val regex = Regex(
+            "(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\\.be/|music\\.youtube\\.com/watch\\?(?:.*&)?v=)([a-zA-Z0-9_-]{11})",
+            RegexOption.IGNORE_CASE
+        )
+        return regex.find(url)?.groupValues?.getOrNull(1)
+    }
+
     /**
      * Resolves playable Audio & Video stream URLs using NewPipeExtractor,
      * respecting selected AudioQuality and VideoQuality.
@@ -565,6 +591,13 @@ object YouTubeMusicClient {
         audioQuality: AudioQuality = AudioQuality.HIGH,
         videoQuality: VideoQuality = VideoQuality.P720
     ): StreamResult? = withContext(Dispatchers.IO) {
+        if (videoId.startsWith("http://", ignoreCase = true) || videoId.startsWith("https://", ignoreCase = true)) {
+            return@withContext StreamResult(
+                audioUrl = videoId,
+                videoUrl = videoId,
+                hasVideo = true
+            )
+        }
         ensureInit()
         try {
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")

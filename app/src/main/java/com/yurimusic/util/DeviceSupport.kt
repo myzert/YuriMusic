@@ -43,8 +43,66 @@ object DeviceSupport {
             Build.BRAND.equals("vivo", ignoreCase = true) ||
             Build.BRAND.equals("iqoo", ignoreCase = true)
 
+    /** An output the in-app device picker can offer. [device] null = "This phone" (default route). */
+    data class OutputDevice(val id: Int, val name: String, val kind: Kind, val device: AudioDeviceInfo?) {
+        enum class Kind { PHONE, BLUETOOTH, WIRED, USB, OTHER }
+    }
+
+    /** Output the user picked in the app, or null for Android's automatic choice. */
+    @Volatile
+    var selectedOutputId: Int? = null
+        private set
+
+    /** Outputs we can play to right now: this phone + connected Bluetooth / wired / USB audio. */
+    fun availableOutputs(context: Context): List<OutputDevice> {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val outs = am?.let { runCatching { it.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }.getOrNull() }
+            .orEmpty()
+        val list = mutableListOf(OutputDevice(-1, "This phone", OutputDevice.Kind.PHONE, null))
+        val seen = HashSet<String>()
+        for (d in outs) {
+            val kind = when (d.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER -> OutputDevice.Kind.BLUETOOTH
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> OutputDevice.Kind.WIRED
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_USB_DEVICE -> OutputDevice.Kind.USB
+                else -> continue // speaker, earpiece, telephony, bus… are covered by "This phone"
+            }
+            val raw = d.productName?.toString().orEmpty()
+            val name = when {
+                raw.isNotBlank() && raw != Build.MODEL -> raw
+                kind == OutputDevice.Kind.WIRED -> "Wired headphones"
+                kind == OutputDevice.Kind.USB -> "USB audio"
+                else -> "Bluetooth device"
+            }
+            // Bluetooth devices often appear twice (A2DP + BLE): keep one entry per name/kind
+            if (seen.add("$kind/$name")) list += OutputDevice(d.id, name, kind, d)
+        }
+        // Forget a choice whose device was disconnected
+        if (selectedOutputId != null && list.none { it.id == selectedOutputId }) selectedOutputId = null
+        return list
+    }
+
+    /**
+     * Send our audio to [output] (Spotify-style "Connect"). Uses ExoPlayer's preferred audio
+     * device, so only YuriMusic is rerouted; "This phone" goes back to Android's default route.
+     */
+    fun selectOutput(output: OutputDevice) {
+        val player = com.yurimusic.player.YuriMediaService.sharedPlayer ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { player.setPreferredAudioDevice(output.device) }
+        }
+        selectedOutputId = output.device?.id
+    }
+
     /** Name of the device audio is going to right now, e.g. "Phone speaker" or "Galaxy Buds". */
     fun currentOutputName(context: Context): String {
+        selectedOutputId?.let { id ->
+            availableOutputs(context).firstOrNull { it.id == id }?.let { return it.name }
+        }
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "This phone"
         val outs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
             .getOrDefault(emptyList())

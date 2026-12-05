@@ -354,6 +354,8 @@ private fun YuriMusicRoot(
 
     // Refresh the "listening on" device name whenever the player opens or the song changes
     var outputName by remember { mutableStateOf("") }
+    // In-app "Connect to a device" sheet (the system panel is see-through on some skins, issue #3)
+    var showDevicePicker by remember { mutableStateOf(false) }
     LaunchedEffect(isPlayerExpanded, currentTrack?.id, isPlaying) {
         outputName = com.yurimusic.util.DeviceSupport.currentOutputName(context)
     }
@@ -416,10 +418,16 @@ private fun YuriMusicRoot(
             onAddToPlaylist = { optionsTrack = track },
             artworkBackground = artworkBackground,
             keepScreenOn = keepScreenOn,
-            onOpenDevices = { com.yurimusic.util.DeviceSupport.openOutputSwitcher(context) },
+            onOpenDevices = { showDevicePicker = true },
             outputName = outputName,
             openQueueSignal = openQueueSignal
         )
+        if (showDevicePicker) {
+            com.yurimusic.ui.components.DevicePickerSheet(
+                onDismiss = { showDevicePicker = false },
+                onChanged = { outputName = com.yurimusic.util.DeviceSupport.currentOutputName(context) }
+            )
+        }
     } else {
         Scaffold(
             containerColor = p.background,

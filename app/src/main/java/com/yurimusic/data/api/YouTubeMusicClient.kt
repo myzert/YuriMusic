@@ -751,7 +751,7 @@ object YouTubeMusicClient {
                                 YuriTrack(
                                     id = watchId,
                                     title = itemTitle,
-                                    artist = itemSub.ifBlank { "YT Music" },
+                                    artist = artistFromSubtitle(itemSub),
                                     thumbnailUrl = thumb,
                                     isVideo = isVideoCarousel || itemSub.contains("views", ignoreCase = true)
                                 )
@@ -821,7 +821,7 @@ object YouTubeMusicClient {
                         YuriTrack(
                             id = videoId,
                             title = title,
-                            artist = subtitle.substringAfter("•").trim().ifBlank { subtitle },
+                            artist = artistFromSubtitle(subtitle),
                             thumbnailUrl = thumb,
                             isVideo = filter == SearchFilter.VIDEOS
                         )
@@ -1009,6 +1009,28 @@ object YouTubeMusicClient {
             isVideo = isVideo,
             playlistId = playlistId
         )
+    }
+
+    /**
+     * YT Music subtitles look like "Song • She & Him • 2:51" or "Video • Artist • 1.2M views".
+     * Keep only the artist: drop the type word, durations, view/play counts and years.
+     * (Previously "She & Him • 2:51" ended up as the artist name.)
+     */
+    private fun artistFromSubtitle(subtitle: String): String {
+        val typeWords = setOf("song", "video", "single", "album", "ep", "episode", "podcast", "playlist", "lagu")
+        val counts = Regex("(?i).*\\b(views|view|plays|x ditonton|ditonton|diputar)\\b.*")
+        val duration = Regex("\\d+:\\d{2}(:\\d{2})?")
+        val year = Regex("(19|20)\\d{2}")
+        val artist = subtitle.split("•")
+            .map { it.trim() }
+            .firstOrNull { part ->
+                part.isNotBlank() &&
+                    part.lowercase() !in typeWords &&
+                    !part.matches(duration) &&
+                    !part.matches(year) &&
+                    !part.matches(counts)
+            }
+        return artist ?: subtitle.ifBlank { "YT Music" }
     }
 
     private fun parsePlaylistPanelVideo(renderer: JSONObject, playlistId: String?): YuriTrack? {

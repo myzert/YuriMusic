@@ -119,7 +119,7 @@ class LocalLibraryStore(context: Context) {
     }
 
     fun saveFollowedArtists(artists: List<YuriArtist>): List<YuriArtist> {
-        val deduped = artists.distinctBy { it.browseId ?: it.name.lowercase() }
+        val deduped = artists.distinctBy { it.browseId?.takeIf { id -> id.isNotBlank() } ?: it.name.lowercase() }
         val arr = JSONArray()
         deduped.forEach { a ->
             arr.put(JSONObject().apply {
@@ -134,13 +134,16 @@ class LocalLibraryStore(context: Context) {
         return deduped
     }
 
+    /** Match by channel id; fall back to the name only when an id is missing (names repeat: "Lisa"). */
+    fun isSameArtist(a: YuriArtist, b: YuriArtist): Boolean {
+        val ia = a.browseId?.takeIf { it.isNotBlank() }
+        val ib = b.browseId?.takeIf { it.isNotBlank() }
+        return if (ia != null && ib != null) ia == ib else a.name.equals(b.name, ignoreCase = true)
+    }
+
     fun toggleFollowArtist(artist: YuriArtist): List<YuriArtist> {
         val current = getFollowedArtists().toMutableList()
-        val idx = current.indexOfFirst {
-            (!artist.browseId.isNullOrBlank() && it.browseId == artist.browseId) ||
-                it.id == artist.id ||
-                it.name.equals(artist.name, ignoreCase = true)
-        }
+        val idx = current.indexOfFirst { isSameArtist(it, artist) }
         if (idx >= 0) {
             current.removeAt(idx)
         } else {

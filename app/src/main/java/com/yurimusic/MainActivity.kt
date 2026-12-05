@@ -541,7 +541,10 @@ private fun YuriMusicRoot(
                         artist = artistProfile,
                         isLoading = isArtistLoading,
                         isFollowed = followedArtists.any {
-                            it.id == artistProfile.id || it.name.equals(artistProfile.name, ignoreCase = true)
+                            val a = it.browseId?.takeIf { id -> id.isNotBlank() }
+                            val b = artistProfile.browseId?.takeIf { id -> id.isNotBlank() }
+                            if (a != null && b != null) a == b
+                            else it.id == artistProfile.id || it.name.equals(artistProfile.name, ignoreCase = true)
                         },
                         currentTrack = currentTrack,
                         likedIds = likedIds,

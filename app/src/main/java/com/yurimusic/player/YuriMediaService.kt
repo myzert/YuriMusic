@@ -49,17 +49,21 @@ class YuriMediaService : MediaSessionService() {
     // Current notification button state, so toggling one never resets the other.
     private var shuffleOn = false
     private var repeatMode = 0 // 0 = off, 1 = all, 2 = one
+    private var likedOn = false
 
     interface NotificationActionDelegate {
         fun onNotificationNext()
         fun onNotificationPrevious()
         fun onNotificationToggleShuffle(): Boolean
         fun onNotificationCycleRepeat(): Int
+        /** Toggle "Liked Songs" for the current song; returns the new liked state. */
+        fun onNotificationToggleLike(): Boolean
     }
 
     companion object {
         const val ACTION_SHUFFLE = "com.yurimusic.ACTION_SHUFFLE"
         const val ACTION_REPEAT = "com.yurimusic.ACTION_REPEAT"
+        const val ACTION_LIKE = "com.yurimusic.ACTION_LIKE"
 
         @Volatile
         var sharedPlayer: ExoPlayer? = null
@@ -78,6 +82,17 @@ class YuriMediaService : MediaSessionService() {
                 service.phoneEffectsEnabled = enabled
                 if (enabled) service.openEffectSession(sharedPlayer?.audioSessionId ?: 0)
                 else service.closeEffectSession()
+            }
+        }
+
+        /** Keep the notification heart in sync with the current song's liked state. */
+        fun syncLiked(isLiked: Boolean) {
+            val service = instance ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (service.likedOn != isLiked) {
+                    service.likedOn = isLiked
+                    service.refreshCustomLayout()
+                }
             }
         }
 
@@ -124,9 +139,20 @@ class YuriMediaService : MediaSessionService() {
     }
 
     private fun refreshCustomLayout() {
-        mediaSession?.setCustomLayout(
-            ImmutableList.of(buildShuffleButton(shuffleOn), buildRepeatButton(repeatMode))
-        )
+        mediaSession?.setCustomLayout(currentLayout())
+    }
+
+    /** Spotify order: ♥ first, then shuffle and repeat (Android 13+ shows the first two). */
+    private fun currentLayout(): ImmutableList<CommandButton> =
+        ImmutableList.of(buildLikeButton(likedOn), buildShuffleButton(shuffleOn), buildRepeatButton(repeatMode))
+
+    @OptIn(UnstableApi::class)
+    private fun buildLikeButton(isLiked: Boolean): CommandButton {
+        return CommandButton.Builder()
+            .setDisplayName(if (isLiked) "Remove from Liked Songs" else "Save to Liked Songs")
+            .setIconResId(if (isLiked) R.drawable.ic_notif_favorite_on else R.drawable.ic_notif_favorite)
+            .setSessionCommand(SessionCommand(ACTION_LIKE, Bundle.EMPTY))
+            .build()
     }
 
     @OptIn(UnstableApi::class)
@@ -205,8 +231,6 @@ class YuriMediaService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val shuffleBtn = buildShuffleButton(isOn = shuffleOn)
-        val repeatBtn = buildRepeatButton(mode = repeatMode)
 
         val callback = object : MediaSession.Callback {
             override fun onConnect(
@@ -216,6 +240,7 @@ class YuriMediaService : MediaSessionService() {
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                     .add(SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_REPEAT, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_LIKE, Bundle.EMPTY))
                     .build()
                 val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
@@ -240,6 +265,10 @@ class YuriMediaService : MediaSessionService() {
                         shuffleOn = actionDelegate?.onNotificationToggleShuffle() ?: !shuffleOn
                         refreshCustomLayout()
                     }
+                    ACTION_LIKE -> {
+                        likedOn = actionDelegate?.onNotificationToggleLike() ?: !likedOn
+                        refreshCustomLayout()
+                    }
                     ACTION_REPEAT -> {
                         repeatMode = actionDelegate?.onNotificationCycleRepeat() ?: ((repeatMode + 1) % 3)
                         refreshCustomLayout()
@@ -252,7 +281,7 @@ class YuriMediaService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, forwardingPlayer)
             .setSessionActivity(sessionActivityIntent)
             .setCallback(callback)
-            .setCustomLayout(ImmutableList.of(shuffleBtn, repeatBtn))
+            .setCustomLayout(currentLayout())
             .build()
     }
 

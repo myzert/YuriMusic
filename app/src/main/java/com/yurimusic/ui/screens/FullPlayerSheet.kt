@@ -20,6 +20,16 @@
 
 package com.yurimusic.ui.screens
 
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
@@ -277,24 +287,32 @@ fun FullPlayerSheet(
         return
     }
 
-    Box(
+    // Spotify-style backdrop colour picked from the cover art
+    val artColor = com.yurimusic.ui.components.rememberArtworkColor(
+        url = if (artworkBackground) track.highResThumbnail else "",
+        fallback = p.surfaceElevated,
+        isLight = p.isLight
+    )
+    // Spotify's main button is white with a dark icon (dark theme) / black on light theme
+    val playBg = if (p.isLight) Color(0xFF111111) else Color.White
+    val playFg = if (p.isLight) Color.White else Color.Black
+    val activeLyricIdx = remember(syncedLyrics, positionMs) {
+        if (syncedLyrics.isEmpty()) -1 else syncedLyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(p.background)
     ) {
-        // Spotify-style backdrop: a colour picked from the cover art, fading into the page
-        val artColor = com.yurimusic.ui.components.rememberArtworkColor(
-            url = if (artworkBackground) track.highResThumbnail else "",
-            fallback = p.surfaceElevated,
-            isLight = p.isLight
-        )
+        val pageHeight = maxHeight
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0f to artColor,
-                        0.62f to artColor.copy(alpha = 0.35f).compositeOver(p.background),
+                        0.55f to artColor.copy(alpha = 0.45f).compositeOver(p.background),
                         1f to p.background
                     )
                 )
@@ -303,136 +321,110 @@ fun FullPlayerSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .verticalScroll(rememberScrollState())
         ) {
-            // ---------- Top bar ----------
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            // ================= Page 1: the player itself (exactly one screen tall) =================
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(pageHeight)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 22.dp, vertical = 6.dp)
             ) {
-                IconButton(onClick = onCollapse) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Minimize",
-                        tint = p.ink,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (hasVideoAvailable) {
-                        // Song | Video segmented pill
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(p.ink.copy(alpha = 0.10f))
-                                .padding(3.dp)
+                // ---------- Top bar: ⌄  PLAYING FROM …  ⋮ ----------
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCollapse) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Minimize", tint = p.ink, modifier = Modifier.size(30.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (isBuffering) "LOADING…" else "PLAYING FROM QUEUE",
+                            color = p.ink.copy(alpha = 0.75f),
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = track.artist,
+                            color = p.ink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showTopMenu = true }) {
+                            Icon(Icons.Default.MoreVert, "More", tint = p.ink)
+                        }
+                        DropdownMenu(
+                            expanded = showTopMenu,
+                            onDismissRequest = { showTopMenu = false },
+                            modifier = Modifier.background(p.surfaceElevated)
                         ) {
-                            listOf(PlayerMode.AUDIO to "Song", PlayerMode.VIDEO to "Video").forEach { (mode, label) ->
-                                val selected = playerMode == mode
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (selected) p.ink.copy(alpha = 0.18f) else Color.Transparent)
-                                        .clickable { if (!selected) onToggleMode() }
-                                        .padding(horizontal = 16.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) p.ink else p.muted,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (isBuffering) "LOADING" else "PLAYING FROM QUEUE",
-                                color = p.muted,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.sp,
-                                fontWeight = FontWeight.SemiBold
+                            DropdownMenuItem(
+                                text = { Text("Add to playlist", color = p.ink) },
+                                leadingIcon = { Icon(Icons.Default.PlaylistAdd, null, tint = p.muted) },
+                                onClick = { showTopMenu = false; onAddToPlaylist() }
                             )
-                            Text(
-                                text = queue.getOrNull(currentIndex + 1)?.let { "Next: ${it.title}" } ?: track.artist,
-                                color = p.ink,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            DropdownMenuItem(
+                                text = { Text("Go to artist", color = p.ink) },
+                                leadingIcon = { Icon(Icons.Default.Person, null, tint = p.muted) },
+                                onClick = { showTopMenu = false; onOpenArtist(track.artist) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Quality & modes (${audioQuality.label.substringBefore(" ")})", color = p.ink) },
+                                leadingIcon = { Icon(Icons.Default.Tune, null, tint = p.muted) },
+                                onClick = { showTopMenu = false; activePopup = PlayerPopupType.MODES_QUALITY }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Equalizer (${eqPreset.label})", color = p.ink) },
+                                leadingIcon = { Icon(Icons.Default.GraphicEq, null, tint = p.muted) },
+                                onClick = { showTopMenu = false; activePopup = PlayerPopupType.MIXER }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Share", color = p.ink) },
+                                leadingIcon = { Icon(Icons.Default.Share, null, tint = p.muted) },
+                                onClick = { showTopMenu = false; shareCurrentTrack() }
                             )
                         }
                     }
                 }
 
-                Box {
-                    IconButton(onClick = { showTopMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More",
-                            tint = p.ink
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showTopMenu,
-                        onDismissRequest = { showTopMenu = false },
-                        modifier = Modifier.background(p.surfaceElevated)
+                // ---------- Song / Video switch (only when a video exists) ----------
+                if (hasVideoAvailable) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.25f))
+                            .padding(3.dp)
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Add to playlist", color = p.ink) },
-                            leadingIcon = { Icon(Icons.Default.PlaylistAdd, null, tint = p.muted) },
-                            onClick = {
-                                showTopMenu = false
-                                onAddToPlaylist()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Go to artist", color = p.ink) },
-                            leadingIcon = { Icon(Icons.Default.Person, null, tint = p.muted) },
-                            onClick = {
-                                showTopMenu = false
-                                onOpenArtist(track.artist)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Quality & modes (${audioQuality.label.substringBefore(" ")})", color = p.ink) },
-                            leadingIcon = { Icon(Icons.Default.Tune, null, tint = p.muted) },
-                            onClick = {
-                                showTopMenu = false
-                                activePopup = PlayerPopupType.MODES_QUALITY
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Equalizer (${eqPreset.label})", color = p.ink) },
-                            leadingIcon = { Icon(Icons.Default.GraphicEq, null, tint = p.muted) },
-                            onClick = {
-                                showTopMenu = false
-                                activePopup = PlayerPopupType.MIXER
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Share", color = p.ink) },
-                            leadingIcon = { Icon(Icons.Default.Share, null, tint = p.muted) },
-                            onClick = {
-                                showTopMenu = false
-                                shareCurrentTrack()
-                            }
-                        )
+                        listOf(PlayerMode.AUDIO to "Song", PlayerMode.VIDEO to "Video").forEach { (mode, label) ->
+                            val selected = playerMode == mode
+                            Text(
+                                text = label,
+                                color = if (selected) p.ink else p.ink.copy(alpha = 0.6f),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) Color.White.copy(alpha = 0.2f) else Color.Transparent)
+                                    .clickable { if (!selected) onToggleMode() }
+                                    .padding(horizontal = 18.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            if (activePanel == PlayerPanelTab.NONE) {
                 // ---------- Artwork / video ----------
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (playerMode == PlayerMode.VIDEO && exoPlayer != null) {
@@ -444,15 +436,8 @@ fun FullPlayerSheet(
                                 .background(Color.Black)
                         ) {
                             AndroidView(
-                                factory = { ctx ->
-                                    PlayerView(ctx).apply {
-                                        player = exoPlayer
-                                        useController = false
-                                    }
-                                },
-                                update = { view ->
-                                    if (view.player !== exoPlayer) view.player = exoPlayer
-                                },
+                                factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer; useController = false } },
+                                update = { view -> if (view.player !== exoPlayer) view.player = exoPlayer },
                                 modifier = Modifier.fillMaxSize()
                             )
                             IconButton(
@@ -463,31 +448,19 @@ fun FullPlayerSheet(
                                     .size(34.dp)
                                     .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Fullscreen,
-                                    contentDescription = "Fullscreen video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Icon(Icons.Default.Fullscreen, "Fullscreen video", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
                     } else if (useStaticCover) {
-                        val coverScale by animateFloatAsState(
-                            targetValue = if (isPlaying) 1f else 0.88f,
-                            animationSpec = tween(350),
-                            label = "cover_scale"
-                        )
+                        val coverScale by animateFloatAsState(if (isPlaying) 1f else 0.9f, tween(350), label = "cover_scale")
                         AsyncImage(
                             model = track.highResThumbnail,
                             contentDescription = track.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = coverScale
-                                    scaleY = coverScale
-                                }
+                                .fillMaxHeight()
+                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                                 .shadow(24.dp, RoundedCornerShape(8.dp))
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(p.surfaceElevated)
@@ -497,80 +470,58 @@ fun FullPlayerSheet(
                             artworkUrl = track.highResThumbnail,
                             isPlaying = isPlaying,
                             modifier = Modifier
-                                .fillMaxWidth(0.92f)
-                                .aspectRatio(1f)
+                                .fillMaxHeight()
+                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
                         )
                     }
                 }
 
                 // ---------- Title / artist / like ----------
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            color = p.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(track.title, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = track.artist,
-                            color = p.muted,
+                            color = p.ink.copy(alpha = 0.7f),
                             fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clickable { onOpenArtist(track.artist) }
                         )
                     }
-                    IconButton(onClick = onToggleLike, modifier = Modifier.size(44.dp)) {
+                    // Spotify: ⊕ to save, green ✓ when saved
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .then(
+                                if (isLiked) Modifier.background(p.accent)
+                                else Modifier.border(1.8.dp, p.ink.copy(alpha = 0.8f), CircleShape)
+                            )
+                            .clickable { onToggleLike() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (isLiked) "Unlike" else "Like",
-                            tint = if (isLiked) p.accent else p.ink,
-                            modifier = Modifier.size(26.dp)
+                            imageVector = if (isLiked) Icons.Default.Check else Icons.Default.Add,
+                            contentDescription = if (isLiked) "Remove from Liked Songs" else "Save to Liked Songs",
+                            tint = if (isLiked) p.onAccent else p.ink,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // ---------- Seek bar (seeks on release, not on every drag step) ----------
-                val safeDuration = durationMs.coerceAtLeast(1L)
-                var dragFraction by remember { mutableStateOf<Float?>(null) }
-                val progress = dragFraction
-                    ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-                Slider(
-                    value = progress,
-                    onValueChange = { dragFraction = it },
-                    onValueChangeFinished = {
-                        dragFraction?.let { onSeek((it * safeDuration).toLong()) }
-                        dragFraction = null
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = p.ink,
-                        activeTrackColor = p.ink,
-                        inactiveTrackColor = p.ink.copy(alpha = 0.22f)
-                    ),
-                    modifier = Modifier.height(24.dp)
+                // ---------- Thin Spotify seek bar ----------
+                SpotifySeekBar(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    onSeek = onSeek,
+                    color = p.ink
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = formatMs(dragFraction?.let { (it * safeDuration).toLong() } ?: positionMs),
-                        color = p.muted,
-                        fontSize = 11.sp
-                    )
-                    Text(text = formatMs(durationMs), color = p.muted, fontSize = 11.sp)
-                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // ---------- Transport ----------
                 Row(
@@ -578,76 +529,246 @@ fun FullPlayerSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ToggleIcon(
-                        icon = Icons.Default.Shuffle,
-                        description = "Shuffle",
-                        active = isShuffle,
-                        onClick = onToggleShuffle
-                    )
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = p.ink,
-                            modifier = Modifier.size(38.dp)
-                        )
+                    ToggleIcon(Icons.Default.Shuffle, "Shuffle", isShuffle, onToggleShuffle)
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
+                        Icon(Icons.Default.SkipPrevious, "Previous", tint = p.ink, modifier = Modifier.size(40.dp))
                     }
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(66.dp)
                             .clip(CircleShape)
-                            .background(p.accent)
+                            .background(playBg)
                             .clickable { onTogglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
                         if (isBuffering) {
-                            CircularProgressIndicator(
-                                color = p.onAccent,
-                                modifier = Modifier.size(28.dp),
-                                strokeWidth = 3.dp
-                            )
+                            CircularProgressIndicator(color = playFg, modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
                         } else {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = p.onAccent,
+                                tint = playFg,
                                 modifier = Modifier.size(38.dp)
                             )
                         }
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next",
-                            tint = p.ink,
-                            modifier = Modifier.size(38.dp)
-                        )
+                    IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
+                        Icon(Icons.Default.SkipNext, "Next", tint = p.ink, modifier = Modifier.size(40.dp))
                     }
                     ToggleIcon(
-                        icon = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        description = "Repeat",
-                        active = repeatMode != RepeatMode.OFF,
-                        onClick = onCycleRepeat
+                        if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        "Repeat",
+                        repeatMode != RepeatMode.OFF,
+                        onCycleRepeat
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-            } else {
-                // ---------- Queue / lyrics panel ----------
-                Box(
+
+                // ---------- Bottom row: device · share · queue (icons only, like Spotify) ----------
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 8.dp)
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    when (activePanel) {
-                        PlayerPanelTab.QUEUE -> QueuePanel(
-                            queue = queue,
-                            currentIndex = currentIndex,
-                            isAutoplay = isAutoplay,
-                            onToggleAutoplay = onToggleAutoplay,
-                            onSelectIndex = onPlayQueueIndex,
-                            onRemoveIndex = onRemoveFromQueue
+                    val external = outputName.isNotBlank() && outputName != "This phone"
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onOpenDevices() }
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Speaker, "Connect to a device", tint = if (external) p.accent else p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                        if (external) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(outputName, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(onClick = { shareCurrentTrack() }) {
+                        Icon(Icons.Default.Share, "Share", tint = p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = { activePanel = PlayerPanelTab.QUEUE }) {
+                        Icon(Icons.Default.QueueMusic, "Queue", tint = p.ink.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+
+            // ================= Below the fold: Spotify cards =================
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // ---- Lyrics preview card ----
+                val lyricLines = remember(syncedLyrics, lyricsText) {
+                    if (syncedLyrics.isNotEmpty()) syncedLyrics.map { it.text }
+                    else lyricsText?.lines()?.filter { it.isNotBlank() }.orEmpty()
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(artColor)
+                        .clickable { activePanel = PlayerPanelTab.LYRICS }
+                        .padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (syncedLyrics.isNotEmpty()) "Lyrics" else "Lyrics preview",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            modifier = Modifier.weight(1f)
                         )
-                        PlayerPanelTab.LYRICS -> LyricsPanel(
+                        Text(
+                            "Show lyrics",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.25f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    when {
+                        isLyricsLoading -> CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                        lyricLines.isEmpty() -> Text("Lyrics aren't available for this song.", color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
+                        else -> {
+                            val start = if (activeLyricIdx >= 0) (activeLyricIdx - 1).coerceAtLeast(0) else 0
+                            lyricLines.drop(start).take(6).forEachIndexed { i, line ->
+                                val idx = start + i
+                                val c = when {
+                                    syncedLyrics.isEmpty() || idx == activeLyricIdx -> Color.White
+                                    idx < activeLyricIdx -> Color.White.copy(alpha = 0.7f)
+                                    else -> Color.Black.copy(alpha = 0.55f)
+                                }
+                                Text(line, color = c, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.padding(vertical = 3.dp))
+                            }
+                        }
+                    }
+                }
+
+                // ---- Up next card ----
+                val upNext = queue.drop(currentIndex + 1).take(3)
+                if (upNext.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.surfaceElevated)
+                            .padding(vertical = 12.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Next in queue", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "Open queue",
+                                color = p.ink,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .border(1.dp, p.muted, RoundedCornerShape(50))
+                                    .clickable { activePanel = PlayerPanelTab.QUEUE }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        upNext.forEachIndexed { i, t ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPlayQueueIndex(currentIndex + 1 + i) }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(model = t.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(t.artist, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- About the artist card ----
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.surfaceElevated)
+                        .clickable { onOpenArtist(track.artist) }
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().height(170.dp)) {
+                        AsyncImage(
+                            model = track.highResThumbnail,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))))
+                        Text(
+                            "About the artist",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(track.artist, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "View artist",
+                            color = p.ink,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .border(1.dp, p.muted, RoundedCornerShape(50))
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // ================= Full-screen lyrics / queue (Spotify opens these over the player) =================
+        androidx.compose.animation.AnimatedVisibility(
+            visible = activePanel != PlayerPanelTab.NONE,
+            enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()
+        ) {
+            val isLyrics = activePanel == PlayerPanelTab.LYRICS
+            androidx.activity.compose.BackHandler { activePanel = PlayerPanelTab.NONE }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (isLyrics) artColor else p.background)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                val onBg = if (isLyrics) Color.White else p.ink
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { activePanel = PlayerPanelTab.NONE }) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Close", tint = onBg, modifier = Modifier.size(30.dp))
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(track.title, color = onBg, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = onBg.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(48.dp))
+                }
+                Box(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
+                    if (isLyrics) {
+                        LyricsPanel(
                             syncedLyrics = syncedLyrics,
                             plainLyrics = lyricsText,
                             positionMs = positionMs,
@@ -655,121 +776,40 @@ fun FullPlayerSheet(
                             onSeek = onSeek,
                             bgColor = artColor
                         )
-                        PlayerPanelTab.NONE -> Unit
+                    } else {
+                        QueuePanel(
+                            queue = queue,
+                            currentIndex = currentIndex,
+                            isAutoplay = isAutoplay,
+                            onToggleAutoplay = onToggleAutoplay,
+                            onSelectIndex = onPlayQueueIndex,
+                            onRemoveIndex = onRemoveFromQueue
+                        )
                     }
                 }
-                // Compact now-playing controls (Spotify keeps these under lyrics/queue)
-                val miniProgress = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                // Seek bar + play/pause stay available, as in Spotify's lyrics view
+                SpotifySeekBar(positionMs = positionMs, durationMs = durationMs, onSeek = onSeek, color = onBg)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AsyncImage(
-                        model = track.highResThumbnail,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable { activePanel = PlayerPanelTab.NONE }
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(track.title, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artist, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = onPrevious) {
-                        Icon(Icons.Default.SkipPrevious, "Previous", tint = p.ink, modifier = Modifier.size(26.dp))
-                    }
+                    IconButton(onClick = onPrevious) { Icon(Icons.Default.SkipPrevious, "Previous", tint = onBg, modifier = Modifier.size(32.dp)) }
+                    Spacer(Modifier.width(18.dp))
                     Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(p.accent)
-                            .clickable { onTogglePlayPause() },
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(if (isLyrics) Color.White else playBg).clickable { onTogglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = p.onAccent,
-                            modifier = Modifier.size(26.dp)
+                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            if (isPlaying) "Pause" else "Play",
+                            tint = if (isLyrics) Color.Black else playFg,
+                            modifier = Modifier.size(32.dp)
                         )
                     }
-                    IconButton(onClick = onNext) {
-                        Icon(Icons.Default.SkipNext, "Next", tint = p.ink, modifier = Modifier.size(26.dp))
-                    }
+                    Spacer(Modifier.width(18.dp))
+                    IconButton(onClick = onNext) { Icon(Icons.Default.SkipNext, "Next", tint = onBg, modifier = Modifier.size(32.dp)) }
                 }
-                LinearProgressIndicator(
-                    progress = { miniProgress },
-                    color = p.ink,
-                    trackColor = p.ink.copy(alpha = 0.18f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-
-            // ---------- Bottom row: Lyrics · Share · Queue ----------
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PanelToggle(
-                    icon = Icons.Default.Lyrics,
-                    label = "Lyrics",
-                    selected = activePanel == PlayerPanelTab.LYRICS,
-                    onClick = {
-                        activePanel = if (activePanel == PlayerPanelTab.LYRICS) PlayerPanelTab.NONE
-                        else PlayerPanelTab.LYRICS
-                    }
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                // Spotify "Connect": pick Bluetooth / speaker / earbuds output
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onOpenDevices() }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val external = outputName.isNotBlank() && outputName != "This phone"
-                    Icon(
-                        imageVector = Icons.Default.Speaker,
-                        contentDescription = "Connect to a device",
-                        tint = if (external) p.accent else p.muted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    if (external) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = outputName,
-                            color = p.accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 110.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                PanelToggle(
-                    icon = Icons.Default.QueueMusic,
-                    label = "Up next",
-                    selected = activePanel == PlayerPanelTab.QUEUE,
-                    onClick = {
-                        activePanel = if (activePanel == PlayerPanelTab.QUEUE) PlayerPanelTab.NONE
-                        else PlayerPanelTab.QUEUE
-                    }
-                )
             }
         }
     }
@@ -1518,6 +1558,47 @@ private fun PanelToggle(
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp
         )
+    }
+}
+
+/** Spotify seek bar: 4dp track, small thumb, drag or tap to seek (applied on release). */
+@Composable
+private fun SpotifySeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, color: Color) {
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    var widthPx by remember { mutableStateOf(1f) }
+    val fraction = dragFraction ?: (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(safeDuration) {
+                    detectTapGestures { o -> onSeek(((o.x / widthPx).coerceIn(0f, 1f) * safeDuration).toLong()) }
+                }
+                .pointerInput(safeDuration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> dragFraction = (o.x / widthPx).coerceIn(0f, 1f) },
+                        onHorizontalDrag = { change, _ -> dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f) },
+                        onDragEnd = {
+                            dragFraction?.let { onSeek((it * safeDuration).toLong()) }
+                            dragFraction = null
+                        },
+                        onDragCancel = { dragFraction = null }
+                    )
+                }
+        ) {
+            val y = size.height / 2
+            val track = if (dragFraction != null) 6.dp.toPx() else 4.dp.toPx()
+            drawLine(color.copy(alpha = 0.25f), Offset(0f, y), Offset(size.width, y), track, StrokeCap.Round)
+            drawLine(color, Offset(0f, y), Offset(size.width * fraction, y), track, StrokeCap.Round)
+            drawCircle(color, radius = if (dragFraction != null) 8.dp.toPx() else 6.dp.toPx(), center = Offset(size.width * fraction, y))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatMs(dragFraction?.let { (it * safeDuration).toLong() } ?: positionMs), color = color.copy(alpha = 0.7f), fontSize = 11.sp)
+            Text(formatMs(durationMs), color = color.copy(alpha = 0.7f), fontSize = 11.sp)
+        }
     }
 }
 

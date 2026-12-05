@@ -328,6 +328,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cycleRepeatMode()
                 return _repeatMode.value.ordinal
             }
+
+            override fun onNotificationToggleLike(): Boolean {
+                val t = _currentTrack.value ?: return false
+                toggleLike(t)
+                return isTrackLiked(t.id)
+            }
+        }
+        // Notification ♥ follows the current song and the Liked Songs list
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(_currentTrack, _likedTracks) { t, liked ->
+                t != null && liked.any { it.id == t.id }
+            }.collect { YuriMediaService.syncLiked(it) }
         }
     }
 
@@ -339,6 +351,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val controller = future.get()
                 mediaController = controller
+                YuriMediaService.syncLiked(_currentTrack.value?.let { t -> isTrackLiked(t.id) } == true)
                 applyPlayerPrefs()
                 // UI "playing" follows the user's intent (playWhenReady), like Spotify:
                 // the pause icon shows immediately, even while the song is still buffering.

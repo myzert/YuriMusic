@@ -102,8 +102,17 @@ private val GenreColors = listOf(
 
 private val ExtraGenres = listOf("Anime", "K-Pop", "Pop", "Hip-Hop", "Acoustic", "Jazz")
 
-private fun sameArtist(a: YuriArtist, b: YuriArtist): Boolean =
-    (!a.browseId.isNullOrBlank() && a.browseId == b.browseId) || a.name.equals(b.name, ignoreCase = true)
+/**
+ * Same artist = same channel id. Many artists share a display name ("Lisa"), so the
+ * name is only used when one of them has no channel id.
+ */
+private fun sameArtist(a: YuriArtist, b: YuriArtist): Boolean {
+    val ia = a.browseId?.takeIf { it.isNotBlank() }
+    val ib = b.browseId?.takeIf { it.isNotBlank() }
+    return if (ia != null && ib != null) ia == ib else a.name.equals(b.name, ignoreCase = true)
+}
+
+private fun artistKey(a: YuriArtist): String = a.browseId?.takeIf { it.isNotBlank() } ?: ("n:" + a.name.lowercase())
 
 /**
  * First-run setup, Spotify style:
@@ -137,7 +146,7 @@ fun OnboardingScreen(
             }.awaitAll()
         }
         starters.clear()
-        starters.addAll(resolved.filterNotNull().distinctBy { it.browseId ?: it.name })
+        starters.addAll(resolved.filterNotNull().distinctBy { artistKey(it) })
         startersLoading = false
     }
 
@@ -179,7 +188,7 @@ fun OnboardingScreen(
         ) { s ->
             if (s == 0) {
                 val showing = (if (query.trim().length >= 2) results else starters.toList())
-                    .distinctBy { it.browseId ?: it.name }
+                    .distinctBy { artistKey(it) }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
@@ -232,7 +241,7 @@ fun OnboardingScreen(
                         }
                     }
 
-                    items(showing, key = { "a_" + (it.browseId ?: it.name) }) { artist ->
+                    items(showing, key = { "a_" + artistKey(it) }) { artist ->
                         ArtistBubble(
                             artist = artist,
                             selected = selected.any { sameArtist(it, artist) },
@@ -246,7 +255,7 @@ fun OnboardingScreen(
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text("Your picks", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp))
                         }
-                        items(extra, key = { "x_" + (it.browseId ?: it.name) }) { artist ->
+                        items(extra, key = { "x_" + artistKey(it) }) { artist ->
                             ArtistBubble(artist = artist, selected = true, onClick = { toggle(artist) })
                         }
                     }

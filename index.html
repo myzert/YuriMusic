@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yuri Music - Open Source Music Player</title>
+<meta name="description" content="Yuri Music: pemutar musik Android open source dengan YouTube Music sebagai fitur utama, equalizer, tanpa iklan, lisensi GPL-3.0.">
+<meta property="og:title" content="Yuri Music - Open Source Music Player">
+<meta property="og:description" content="YouTube Music, equalizer, tanpa iklan, open source.">
+<meta property="og:image" content="assets/manga-bg.webp">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Plus+Jakarta+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="note" viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+<symbol id="video" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></symbol>
+<symbol id="eq" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+<symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
+<symbol id="noads" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></symbol>
+<symbol id="code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+<symbol id="law" viewBox="0 0 24 24"><path d="M12 3v18M5 21h14M6 7h12M6 7l-3 7a3 3 0 006 0zM18 7l-3 7a3 3 0 006 0z"/></symbol>
+<symbol id="dl" viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M4 21h16"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.3l6.1-.7z"/></symbol>
+<symbol id="bug" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="12" rx="4"/><path d="M9 8a3 3 0 016 0M3 13h5M16 13h5M4 6l4 3M20 6l-4 3M4 20l4-3M20 20l-4-3"/></symbol>
+<symbol id="ai" viewBox="0 0 24 24"><path d="M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+<symbol id="git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 7.5v9M18 11.5c0 4-12 1-12 5"/></symbol>
+<symbol id="ok" viewBox="0 0 24 24"><path d="M4 12l5 5 11-11"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 20s-8-4.7-8-10.5A4.5 4.5 0 0112 7a4.5 4.5 0 018 2.5C20 15.3 12 20 12 20z"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7M17 15l4 3-4 3z"/></symbol>
+<symbol id="lyr" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="M7 9h10M7 13h6M8 21l3-3"/></symbol>
+<symbol id="find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></symbol>
+<symbol id="home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></symbol>
+<symbol id="pal" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18c1.5 0 2-1 1.5-2s0-2 1.5-2h2a3 3 0 003-3c0-5-4-11-8-11z"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16" cy="10" r="1"/></symbol>
+<symbol id="go" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+</defs></svg>
+
+<header class="nav" id="top">
+  <a class="brand" href="#top"><svg class="i"><use href="#note"/></svg><span>Yuri Music</span></a>
+  <nav id="menu">
+    <a href="#fitur">Fitur</a><a href="#tampilan">Tampilan</a><a href="#kustom">Kustom</a><a href="#syarat">Syarat</a><a href="#unduh">Unduh</a><a href="#transparansi">Transparansi</a>
+  </nav>
+  <div class="nav-r">
+    <button class="ib" id="mode" aria-label="Ganti tema terang atau gelap"><svg class="i"><use href="#sun"/></svg></button>
+    <a class="btn sm" href="https://github.com/myzert/YuriMusic" target="_blank" rel="noopener"><svg class="i"><use href="#git"/></svg>GitHub</a>
+    <button class="ib burger" id="burger" aria-label="Buka menu"><svg class="i"><use href="#menu"/></svg></button>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="speed" aria-hidden="true"></div>
+  <div class="hero-t">
+    <p class="chip"><svg class="i"><use href="#code"/></svg>Open source, GPL-3.0</p>
+    <h1>Yuri<br>Music</h1>
+    <p class="lead">Pemutar musik Android yang fokus ke YouTube Music. Tanpa iklan, ada equalizer, dan tampilan bergaya manga yang bisa kamu kustom sesukamu.</p>
+    <div class="cta">
+      <a class="btn" id="dlhero" href="#unduh"><svg class="i"><use href="#dl"/></svg>Unduh sekarang</a>
+      <a class="btn ghost" href="https://github.com/myzert/YuriMusic" target="_blank" rel="noopener"><svg class="i fill"><use href="#star"/></svg>Beri bintang</a>
+    </div>
+    <ul class="badges"><li><svg class="i"><use href="#noads"/></svg>Tanpa iklan</li><li><svg class="i"><use href="#phone"/></svg>Android 10+</li><li><svg class="i"><use href="#eq"/></svg>Equalizer</li></ul>
+  </div>
+  <div class="hero-v">
+    <div class="vinyl" aria-hidden="true"><i></i></div>
+    <img class="couple" src="assets/couple.webp" alt="Ilustrasi manga pasangan bernyanyi dengan mikrofon">
+    <div class="phone float"><img src="assets/home.webp" alt="Layar beranda Yuri Music" loading="eager"></div>
+    <span class="note n1"><svg class="i"><use href="#note"/></svg></span><span class="note n2"><svg class="i"><use href="#note"/></svg></span>
+  </div>
+</section>
+
+<div class="strip" aria-hidden="true"><div><span>YouTube Music</span><span>Equalizer</span><span>Tanpa Iklan</span><span>Open Source</span><span>GPL-3.0</span><span>vivo DeepField</span><span>Lirik Karaoke</span><span>Daily Mix</span><span>YouTube Music</span><span>Equalizer</span><span>Tanpa Iklan</span><span>Open Source</span><span>GPL-3.0</span><span>vivo DeepField</span><span>Lirik Karaoke</span><span>Daily Mix</span></div></div>
+
+<section class="sec intro">
+  <div class="panel">
+    <h2>Kenalin, Yuri Music</h2>
+    <p>Yuri Music adalah aplikasi pemutar musik Android yang mendukung YouTube Video, tetapi fitur utamanya difokuskan untuk <b>YouTube Music</b>. Dukungan YouTube Video bersifat opsional dan bisa kamu aktifkan kapan saja lewat Pengaturan.</p>
+    <p>Aplikasi ini gratis, tanpa iklan, dan seluruh kodenya terbuka. Kamu bebas melihat, memakai, dan ikut mengembangkannya.</p>
+  </div>
+  <div class="stats">
+    <div><b>0</b><span>iklan</span></div><div><b>10</b><span>warna aksen</span></div><div><b>4</b><span>kualitas video</span></div><div><b>3</b><span>kualitas audio</span></div>
+  </div>
+</section>
+
+<section class="sec" id="fitur">
+  <h2 class="st">Fitur Yuri Music</h2>
+  <p class="sub">Semua yang kamu butuhkan untuk mendengarkan musik, tanpa gangguan.</p>
+  <div class="grid">
+    <article class="card big"><svg class="i xl"><use href="#note"/></svg><h3>YouTube Music sebagai fitur utama</h3><p>Cari, putar, dan jelajahi jutaan lagu langsung dari YouTube Music. Beranda berisi Daily Mix, Quick picks, dan rekomendasi For You berdasarkan artis serta genre favoritmu.</p><img class="bigimg" src="assets/couple.webp" alt=""></article>
+    <article class="card"><svg class="i xl"><use href="#video"/></svg><h3>Dukungan YouTube Video</h3><p>Opsional. Aktifkan lewat Pengaturan, lalu pilih kualitas dari 360p sampai 1080p.</p></article>
+    <article class="card"><svg class="i xl"><use href="#eq"/></svg><h3>Equalizer</h3><p>Atur kualitas suara sesuai selera dan perangkat yang kamu pakai.</p></article>
+    <article class="card"><svg class="i xl"><use href="#lyr"/></svg><h3>Lirik, mode Lines dan Karaoke</h3><p>Ikuti lirik yang tersorot mengikuti lagu, lengkap dengan tombol terjemahan.</p></article>
+    <article class="card"><svg class="i xl"><use href="#gear"/></svg><h3>Pengaturan yang fleksibel</h3><p>Kualitas audio, kualitas video, tema, warna aksen, ikon aplikasi, hingga mode piringan hitam.</p></article>
+    <article class="card wide"><svg class="i xl"><use href="#phone"/></svg><h3>Mendukung vivo DeepField</h3><p>Dan juga berbagai perangkat Android lainnya.</p></article>
+    <article class="card"><svg class="i xl"><use href="#noads"/></svg><h3>Tanpa iklan</h3><p>Tidak ada iklan yang memotong lagu atau menutupi layar.</p></article>
+    <article class="card"><svg class="i xl"><use href="#code"/></svg><h3>Open source</h3><p>Source code terbuka di GitHub untuk dibaca, diperiksa, dan dikembangkan bersama.</p></article>
+    <article class="card wide"><svg class="i xl"><use href="#law"/></svg><h3>Lisensi GPL-3.0</h3><p>Yuri Music memakai lisensi GPL-3.0 karena ada perangkat lunak berlisensi GPL-3.0 yang digunakan di dalam proyek ini.</p></article>
+    <article class="card wide"><svg class="i xl"><use href="#note"/></svg><h3>Berbagai fitur pemutar musik lainnya</h3><p>Widget pemutar, antrean, Liked Songs, playlist, putar berikutnya, radio lagu, autoplay, acak, ulangi, dan berbagi tautan.</p></article>
+  </div>
+</section>
+
+<section class="sec" id="tampilan">
+  <h2 class="st">Tur tampilan aplikasi</h2>
+  <p class="sub">Pilih layar di bawah ini untuk melihat penjelasannya.</p>
+  <div class="tour">
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" class="on" data-i="0"><svg class="i"><use href="#home"/></svg>Beranda</button>
+      <button role="tab" data-i="1"><svg class="i"><use href="#note"/></svg>Pemutar</button>
+      <button role="tab" data-i="2"><svg class="i"><use href="#lyr"/></svg>Lirik</button>
+      <button role="tab" data-i="3"><svg class="i"><use href="#list"/></svg>Antrean</button>
+      <button role="tab" data-i="4"><svg class="i"><use href="#find"/></svg>Pencarian</button>
+      <button role="tab" data-i="5"><svg class="i"><use href="#gear"/></svg>Pengaturan</button>
+    </div>
+    <div class="phone big-p"><img id="shot" src="assets/home.webp" alt="Layar beranda"></div>
+    <div class="tour-t" id="tt" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="sec duo">
+  <div class="phones">
+    <div class="phone sm"><img src="assets/onboarding.webp" alt="Pilih genre favorit"></div>
+    <div class="phone sm up"><img src="assets/menu.webp" alt="Menu aksi lagu"></div>
+    <div class="phone sm"><img src="assets/lock.webp" alt="Widget pemutar musik Yuri Music di layar"></div>
+  </div>
+  <div class="panel">
+    <h2>Dibuat untuk kamu yang suka musik</h2>
+    <ul class="ticks">
+      <li><svg class="i"><use href="#ok"/></svg>Pilih artis dan genre favorit saat pertama kali membuka aplikasi, supaya beranda terasa personal.</li>
+      <li><svg class="i"><use href="#ok"/></svg>Menu aksi cepat: tambah ke Liked Songs, playlist, antrean, putar berikutnya, radio lagu, dan bagikan.</li>
+      <li><svg class="i"><use href="#ok"/></svg>Widget pemutar musik menampilkan lagu yang sedang diputar, lengkap dengan tombol sebelumnya, putar atau jeda, berikutnya, dan bilah progres.</li>
+      <li><svg class="i"><use href="#ok"/></svg>Kartu Daily Mix bisa disembunyikan satu hari penuh dengan satu ketukan.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="kustom">
+  <h2 class="st">Kustomisasi sesukamu</h2>
+  <p class="sub">Coba sendiri. Pilih warna aksen dan tema, halaman ini ikut berubah seperti di aplikasi.</p>
+  <div class="custom">
+    <div class="panel">
+      <h3><svg class="i"><use href="#pal"/></svg>Warna aksen</h3>
+      <div class="sw" id="sw"></div>
+      <h3><svg class="i"><use href="#moon"/></svg>Tema</h3>
+      <label class="tg"><input type="checkbox" id="lm"><span></span>Light mode</label><p class="small">Manga-paper white theme. Tema bawaan adalah Manga gelap.</p>
+      <h3><svg class="i"><use href="#note"/></svg>Piringan hitam</h3>
+      <p class="small">Tampilkan piringan hitam yang berputar menggantikan sampul lagu di pemutar.</p>
+      <label class="tg"><input type="checkbox" id="spin" checked><span></span>Putar piringan</label>
+      <div class="vinyl mini" id="v2" aria-hidden="true"><i></i></div>
+    </div>
+    <div class="phone"><img id="lightshot" src="assets/home.webp" alt="Tampilan beranda Yuri Music"></div>
+  </div>
+</section>
+
+<section class="sec" id="syarat">
+  <h2 class="st">Persyaratan minimum</h2>
+  <div class="grid three">
+    <article class="card"><svg class="i xl"><use href="#phone"/></svg><h3>Android 10 atau lebih baru</h3><p>Berjalan di Android 10 ke atas.</p></article>
+    <article class="card"><svg class="i xl"><use href="#list"/></svg><h3>RAM minimal 1 GB</h3><p>Ringan dan tetap lancar di perangkat sederhana.</p></article>
+    <article class="card"><svg class="i xl"><use href="#ok"/></svg><h3>Berbagai perangkat Android</h3><p>Mendukung banyak merek, termasuk vivo DeepField.</p></article>
+  </div>
+</section>
+
+<section class="sec" id="unduh">
+  <div class="dl panel">
+    <h2>Unduh Yuri Music</h2>
+    <p>Klik tombol di bawah untuk mengunduh APK versi terbaru langsung dari sini.</p>
+    <p class="small" style="margin-top:1.4rem">Tautan repositori</p><div class="url" style="margin-top:.4rem"><code id="u">https://github.com/myzert/YuriMusic</code><button class="ib" id="cp" aria-label="Salin tautan"><svg class="i"><use href="#copy"/></svg></button></div>
+    <div class="cta"><a class="btn" id="dlbtn" href="#unduh" aria-disabled="true"><svg class="i"><use href="#dl"/></svg><span id="dltxt">Memuat versi terbaru...</span></a></div>
+    <p class="small" id="relinfo" role="status">Mengambil data rilis terbaru.</p>
+    <div class="assets" id="assets"></div>
+    <p class="small" id="msg" role="status"></p>
+  </div>
+  <div class="help">
+    <article class="card"><svg class="i xl"><use href="#star"/></svg><h3>Kasih bintang</h3><p>Punya akun GitHub? Jangan lupa beri Star untuk mendukung pengembangan proyek ini.</p></article>
+    <article class="card"><svg class="i xl"><use href="#bug"/></svg><h3>Laporkan bug</h3><p>Menemukan bug atau masalah? Buat Open Issue di GitHub agar bisa diperiksa dan diperbaiki.</p><a class="lnk" href="https://github.com/myzert/YuriMusic/issues" target="_blank" rel="noopener">Buka Issues<svg class="i"><use href="#go"/></svg></a></article>
+  </div>
+</section>
+
+<section class="sec" id="transparansi">
+  <div class="panel quote">
+    <svg class="i xl"><use href="#ai"/></svg>
+    <h2>Sedikit transparansi</h2>
+    <p>Pengembangan aplikasi ini juga dibantu oleh AI. Kalau kalian mau menyebutnya AI Slop, silakan saja, saya tidak marah. Saya sudah memberitahukan hal tersebut dari awal.</p>
+    <p>Yang terpenting, proyek ini terus dikembangkan dan terbuka untuk kritik maupun kontribusi.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="thx"><svg class="i xl fill"><use href="#heart"/></svg><h2>Terima kasih sudah mencoba Yuri Music!</h2></div>
+  <p class="small">Yuri Music dirilis dengan lisensi GPL-3.0. Ilustrasi manga adalah milik pembuat aslinya.</p>
+  <a href="#top" class="lnk">Kembali ke atas<svg class="i"><use href="#go"/></svg></a>
+</footer>
+<script src="script.js"></script>
+</body>
+</html>

@@ -41,6 +41,7 @@ import com.yurimusic.data.local.LocalLibraryStore
 import com.yurimusic.data.model.AudioQuality
 import com.yurimusic.data.model.EqualizerPreset
 import com.yurimusic.data.model.HomeShelf
+import com.yurimusic.data.model.LibrarySortOption
 import com.yurimusic.data.model.LyricLine
 import com.yurimusic.data.model.MoodPreset
 import com.yurimusic.data.model.PlayerMode
@@ -48,7 +49,9 @@ import com.yurimusic.data.model.RepeatMode
 import com.yurimusic.data.model.SearchFilter
 import com.yurimusic.data.model.SearchResults
 import com.yurimusic.data.model.StreamResult
+import com.yurimusic.data.model.SubtitleCue
 import com.yurimusic.data.model.VideoQuality
+import com.yurimusic.data.model.VideoSubtitleTrack
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
@@ -113,10 +116,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Let vivo DeepField / Dolby / other phone sound effects process YuriMusic audio. */
     val phoneEffects: StateFlow<Boolean> = _phoneEffects.asStateFlow()
 
+    // --- Music & Video features + Resume settings ---
+    private val _enableMusicVideos = MutableStateFlow(store.getFlag("enable_music_videos", false))
+    val enableMusicVideos: StateFlow<Boolean> = _enableMusicVideos.asStateFlow()
+
+    private val _enableGeneralYtVideo = MutableStateFlow(store.getFlag("enable_general_yt_video", false))
+    val enableGeneralYtVideo: StateFlow<Boolean> = _enableGeneralYtVideo.asStateFlow()
+
+    private val _autoVideoForMv = MutableStateFlow(store.getFlag("auto_video_for_mv", true))
+    val autoVideoForMv: StateFlow<Boolean> = _autoVideoForMv.asStateFlow()
+
+    private val _separateVideoHistory = MutableStateFlow(store.getFlag("separate_video_history", true))
+    val separateVideoHistory: StateFlow<Boolean> = _separateVideoHistory.asStateFlow()
+
+    private val _autoResumeOnLaunch = MutableStateFlow(store.getFlag("auto_resume_on_launch", false))
+    val autoResumeOnLaunch: StateFlow<Boolean> = _autoResumeOnLaunch.asStateFlow()
+
     fun setPhoneEffects(v: Boolean) {
         _phoneEffects.value = v
         store.setFlag("phone_effects", v)
         YuriMediaService.setPhoneEffectsEnabled(v)
+    }
+
+    fun setEnableMusicVideos(v: Boolean) {
+        _enableMusicVideos.value = v
+        store.setFlag("enable_music_videos", v)
+        if (!v && _searchFilter.value == SearchFilter.VIDEOS) {
+            setSearchFilter(SearchFilter.ALL)
+        }
+        if (!v && !_enableGeneralYtVideo.value && _playerMode.value == PlayerMode.VIDEO) {
+            togglePlayerMode()
+        }
+        loadHome()
+    }
+
+    fun setEnableGeneralYtVideo(v: Boolean) {
+        _enableGeneralYtVideo.value = v
+        store.setFlag("enable_general_yt_video", v)
+        if (!v && _searchFilter.value == SearchFilter.YT_VIDEOS) {
+            setSearchFilter(if (_enableMusicVideos.value) SearchFilter.VIDEOS else SearchFilter.ALL)
+        }
+        if (!v && _videoSearchMode.value == SearchFilter.YT_VIDEOS) {
+            _videoSearchMode.value = SearchFilter.VIDEOS
+        }
+        if (!v && !_enableMusicVideos.value && _playerMode.value == PlayerMode.VIDEO) {
+            togglePlayerMode()
+        }
+    }
+
+    fun setAutoVideoForMv(v: Boolean) {
+        _autoVideoForMv.value = v
+        store.setFlag("auto_video_for_mv", v)
+    }
+
+    fun setSeparateVideoHistory(v: Boolean) {
+        _separateVideoHistory.value = v
+        store.setFlag("separate_video_history", v)
+    }
+
+    fun setAutoResumeOnLaunch(v: Boolean) {
+        _autoResumeOnLaunch.value = v
+        store.setFlag("auto_resume_on_launch", v)
     }
 
     fun setSkipSilence(v: Boolean) { _skipSilence.value = v; store.setFlag("skip_silence", v); applyPlayerPrefs() }
@@ -155,6 +215,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _historyTracks.value = emptyList()
     }
 
+    fun clearVideoHistory() {
+        store.clearVideoHistory()
+        _videoHistoryTracks.value = emptyList()
+    }
+
     // Daily Mix card: hidden for the rest of the day once dismissed, back tomorrow.
     private val _dailyMixDismissedDay = MutableStateFlow(store.getDailyMixDismissedDay())
     val dailyMixDismissedDay: StateFlow<Long> = _dailyMixDismissedDay.asStateFlow()
@@ -177,6 +242,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedMood = MutableStateFlow<MoodPreset?>(null)
     val selectedMood: StateFlow<MoodPreset?> = _selectedMood.asStateFlow()
+
+    private var homeRefreshSeed = 0
+
+    // --- Video Hub State ---
+    private val _videoShelves = MutableStateFlow<List<HomeShelf>>(emptyList())
+    val videoShelves: StateFlow<List<HomeShelf>> = _videoShelves.asStateFlow()
+
+    private val _isVideoHomeLoading = MutableStateFlow(false)
+    val isVideoHomeLoading: StateFlow<Boolean> = _isVideoHomeLoading.asStateFlow()
+
+    private val _videoQuery = MutableStateFlow("")
+    val videoQuery: StateFlow<String> = _videoQuery.asStateFlow()
+
+    private val _videoSearchMode = MutableStateFlow(
+        if (store.getFlag("enable_general_yt_video", false)) SearchFilter.YT_VIDEOS else SearchFilter.VIDEOS
+    )
+    val videoSearchMode: StateFlow<SearchFilter> = _videoSearchMode.asStateFlow()
+
+    private val _videoSearchResults = MutableStateFlow<List<YuriTrack>>(emptyList())
+    val videoSearchResults: StateFlow<List<YuriTrack>> = _videoSearchResults.asStateFlow()
+
+    private val _isVideoSearching = MutableStateFlow(false)
+    val isVideoSearching: StateFlow<Boolean> = _isVideoSearching.asStateFlow()
 
     // --- Search State ---
     private val _searchQuery = MutableStateFlow("")
@@ -204,6 +292,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _historyTracks = MutableStateFlow(store.getHistory())
     val historyTracks: StateFlow<List<YuriTrack>> = _historyTracks.asStateFlow()
 
+    private val _videoHistoryTracks = MutableStateFlow(store.getVideoHistory())
+    val videoHistoryTracks: StateFlow<List<YuriTrack>> = _videoHistoryTracks.asStateFlow()
+
+    private val _recentUrls = MutableStateFlow(store.getRecentUrls())
+    val recentUrls: StateFlow<List<String>> = _recentUrls.asStateFlow()
+
     private val _localPlaylists = MutableStateFlow(store.getPlaylists())
     val localPlaylists: StateFlow<List<YuriPlaylist>> = _localPlaylists.asStateFlow()
 
@@ -213,12 +307,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPlaylistLoading = MutableStateFlow(false)
     val isPlaylistLoading: StateFlow<Boolean> = _isPlaylistLoading.asStateFlow()
 
+    private val _libraryGridMode = MutableStateFlow(store.getFlag("library_grid_mode", false))
+    val libraryGridMode: StateFlow<Boolean> = _libraryGridMode.asStateFlow()
+
+    private val _librarySort = MutableStateFlow(LibrarySortOption.RECENTS)
+    val librarySort: StateFlow<LibrarySortOption> = _librarySort.asStateFlow()
+
+    private val _isEnhancingPlaylist = MutableStateFlow(false)
+    val isEnhancingPlaylist: StateFlow<Boolean> = _isEnhancingPlaylist.asStateFlow()
+
     // --- Player & Queue State ---
     private val _currentTrack = MutableStateFlow<YuriTrack?>(null)
     val currentTrack: StateFlow<YuriTrack?> = _currentTrack.asStateFlow()
 
     private val _queue = MutableStateFlow<List<YuriTrack>>(emptyList())
     val queue: StateFlow<List<YuriTrack>> = _queue.asStateFlow()
+
+    private val _playSourceLabel = MutableStateFlow("PLAYING FROM QUEUE")
+    val playSourceLabel: StateFlow<String> = _playSourceLabel.asStateFlow()
+
+    private val _playSourceSubtitle = MutableStateFlow("")
+    val playSourceSubtitle: StateFlow<String> = _playSourceSubtitle.asStateFlow()
 
     private val _currentIndex = MutableStateFlow(-1)
     val currentIndex: StateFlow<Int> = _currentIndex.asStateFlow()
@@ -241,19 +350,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _hasVideoAvailable = MutableStateFlow(false)
     val hasVideoAvailable: StateFlow<Boolean> = _hasVideoAvailable.asStateFlow()
 
-    private val _audioQuality = MutableStateFlow(AudioQuality.HIGH)
+    private val _audioQuality = MutableStateFlow(store.getAudioQuality())
     val audioQuality: StateFlow<AudioQuality> = _audioQuality.asStateFlow()
 
-    private val _videoQuality = MutableStateFlow(VideoQuality.P720)
+    private val _videoQuality = MutableStateFlow(store.getVideoQuality())
     val videoQuality: StateFlow<VideoQuality> = _videoQuality.asStateFlow()
 
     private val _syncedLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val syncedLyrics: StateFlow<List<LyricLine>> = _syncedLyrics.asStateFlow()
 
-    private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
+    private val _repeatMode = MutableStateFlow(store.getRepeatMode())
     val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
 
-    private val _isShuffle = MutableStateFlow(false)
+    private val _isShuffle = MutableStateFlow(store.isShuffle())
     val isShuffle: StateFlow<Boolean> = _isShuffle.asStateFlow()
 
     private val _isAutoplay = MutableStateFlow(store.getFlag("autoplay", true))
@@ -286,12 +395,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLyricsLoading = MutableStateFlow(false)
     val isLyricsLoading: StateFlow<Boolean> = _isLyricsLoading.asStateFlow()
 
+    private val _videoSubtitles = MutableStateFlow<List<VideoSubtitleTrack>>(emptyList())
+    val videoSubtitles: StateFlow<List<VideoSubtitleTrack>> = _videoSubtitles.asStateFlow()
+
+    private val _selectedSubtitleTrack = MutableStateFlow<VideoSubtitleTrack?>(null)
+    val selectedSubtitleTrack: StateFlow<VideoSubtitleTrack?> = _selectedSubtitleTrack.asStateFlow()
+
+    private val _subtitleCues = MutableStateFlow<List<SubtitleCue>>(emptyList())
+    val subtitleCues: StateFlow<List<SubtitleCue>> = _subtitleCues.asStateFlow()
+
+    private val _isSubtitlesLoading = MutableStateFlow(false)
+    val isSubtitlesLoading: StateFlow<Boolean> = _isSubtitlesLoading.asStateFlow()
+
+    private var preferredSubtitleLang: String? = store.getPrefString("preferred_subtitle_lang")
+
     private val _errorBanner = MutableStateFlow<String?>(null)
     val errorBanner: StateFlow<String?> = _errorBanner.asStateFlow()
 
     private var mediaController: MediaController? = null
     private var currentStreamResult: StreamResult? = null
+    private var isUsingMergedVideo = false
     private var playJob: Job? = null
+    private var subtitleJob: Job? = null
+    private var videoSearchJob: Job? = null
+    private var pendingAutoResumePositionMs: Long? = null
 
     /** True while we look up the next song's stream (before the player has anything to load). */
     @Volatile private var resolvingStream = false
@@ -448,6 +575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        restoreLastPlaybackIfNeeded()
         connectMediaService()
         loadHome()
         startProgressTicker()
@@ -492,6 +620,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun restoreLastPlaybackIfNeeded() {
+        val activePlayer = YuriMediaService.sharedPlayer
+        if (activePlayer != null && activePlayer.mediaItemCount > 0 && _currentTrack.value != null) {
+            return
+        }
+        val saved = store.getLastPlaybackState() ?: return
+        _currentTrack.value = saved.track
+        _queue.value = saved.queue
+        _currentIndex.value = saved.currentIndex
+        _positionMs.value = saved.positionMs
+        _durationMs.value = saved.durationMs
+        _playerMode.value = saved.playerMode
+        _hasVideoAvailable.value = saved.track.isVideo
+        _playSourceLabel.value = "LAST PLAYED"
+        _playSourceSubtitle.value = saved.track.artist
+        YuriMusicWidgetProvider.refreshAll(
+            getApplication(),
+            saved.track.title,
+            saved.track.artist,
+            false,
+            artUrl = saved.track.highResThumbnail
+        )
+        if (_autoResumeOnLaunch.value) {
+            pendingAutoResumePositionMs = saved.positionMs
+        }
+    }
+
+    fun persistPlaybackSnapshot() {
+        val track = _currentTrack.value ?: return
+        val livePos = mediaController?.currentPosition?.takeIf { it > 0L } ?: _positionMs.value
+        val liveDur = mediaController?.duration?.takeIf { it > 0L } ?: _durationMs.value
+        store.saveLastPlaybackState(
+            track = track,
+            queue = _queue.value,
+            currentIndex = _currentIndex.value,
+            positionMs = livePos,
+            durationMs = liveDur,
+            playerMode = _playerMode.value
+        )
+    }
+
     private fun connectMediaService() {
         val app = getApplication<Application>()
         val token = SessionToken(app, ComponentName(app, YuriMediaService::class.java))
@@ -501,6 +670,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val controller = future.get()
                 mediaController = controller
                 YuriMediaService.syncLiked(_currentTrack.value?.let { t -> isTrackLiked(t.id) } == true)
+                YuriMediaService.syncModes(_isShuffle.value, _repeatMode.value.ordinal)
                 applyPlayerPrefs()
                 // UI "playing" follows the user's intent (playWhenReady), like Spotify:
                 // the pause icon shows immediately, even while the song is still buffering.
@@ -516,6 +686,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 syncPlayingState()
+                pendingAutoResumePositionMs?.let { resumePos ->
+                    pendingAutoResumePositionMs = null
+                    val t = _currentTrack.value
+                    if (t != null && controller.mediaItemCount == 0) {
+                        startPlayingTrack(
+                            track = t,
+                            fetchUpNext = _queue.value.size <= 1,
+                            playlistId = t.playlistId,
+                            resumePositionMs = resumePos
+                        )
+                    }
+                }
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         syncPlayingState()
@@ -551,8 +733,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startProgressTicker() {
         viewModelScope.launch {
+            var tickCount = 0
             while (true) {
-                delay(400)
+                delay(150)
                 refreshBuffering() // self-heal if a state callback was missed
                 val player = mediaController
                 if (player != null && player.isPlaying) {
@@ -566,6 +749,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (loopA != null && loopB != null && loopB > loopA && pos >= loopB) {
                         player.seekTo(loopA)
                         _positionMs.value = loopA
+                    }
+                    tickCount++
+                    if (tickCount % 25 == 0) {
+                        persistPlaybackSnapshot()
                     }
                 }
             }
@@ -641,8 +828,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.setStaticCover(staticCover)
     }
 
-    fun updatePlaylistMetadata(playlistId: String, title: String, thumbnailUrl: String) {
-        _localPlaylists.value = store.updatePlaylistMetadata(playlistId, title, thumbnailUrl)
+    fun updatePlaylistMetadata(
+        playlistId: String,
+        title: String,
+        thumbnailUrl: String,
+        subtitle: String? = null
+    ) {
+        _localPlaylists.value = store.updatePlaylistMetadata(playlistId, title, thumbnailUrl, subtitle)
         if (_openedPlaylist.value?.id == playlistId) {
             _openedPlaylist.value = _localPlaylists.value.find { it.id == playlistId }
         }
@@ -685,7 +877,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleIncomingLink(rawUrl: String, onOpenLibrary: () -> Unit) {
-        val url = rawUrl.trim()
+        val url = YouTubeMusicClient.extractFirstUrl(rawUrl) ?: rawUrl.trim()
         if (url.isBlank()) return
 
         viewModelScope.launch {
@@ -699,6 +891,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val imported = PlaylistImporterAndLyrics.importFromUrl(url)
                 _isImportingPlaylist.value = false
                 if (imported != null && imported.tracks.isNotEmpty()) {
+                    _recentUrls.value = store.addRecentUrl(url)
                     _localPlaylists.value = store.saveImportedPlaylist(imported)
                     _openedPlaylist.value = imported
                     onOpenLibrary()
@@ -709,19 +902,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // 2. YouTube / YT Music track links
-            val ytId = Regex("(?:[?&]v=|youtu\\.be/|/shorts/)([a-zA-Z0-9_-]{11})").find(url)?.groupValues?.getOrNull(1)
+            // 2. YouTube / YT Music track or video links
+            val ytId = YouTubeMusicClient.extractYouTubeVideoId(url)
             if (!ytId.isNullOrBlank()) {
+                _recentUrls.value = store.addRecentUrl(url)
+                val isYtMusic = url.contains("music.youtube.com", ignoreCase = true)
                 val quickTrack = YuriTrack(
                     id = ytId,
-                    title = "Loading YT Music...",
-                    artist = "YouTube Music"
+                    title = if (isYtMusic) "Loading YT Music..." else "Loading YouTube...",
+                    artist = if (isYtMusic) "YouTube Music" else "YouTube",
+                    thumbnailUrl = "https://i.ytimg.com/vi/$ytId/hqdefault.jpg",
+                    isVideo = !isYtMusic,
+                    isGeneralVideo = !isYtMusic
                 )
                 playTrack(quickTrack)
-                // Enrich metadata from Up Next
-                val upNext = YouTubeMusicClient.getUpNextQueue(ytId)
-                upNext.tracks.firstOrNull { it.id == ytId }?.let { resolved ->
-                    _currentTrack.value = resolved
+                // Enrich metadata from Up Next when it's music
+                if (isYtMusic) {
+                    val upNext = YouTubeMusicClient.getUpNextQueue(ytId)
+                    upNext.tracks.firstOrNull { it.id == ytId }?.let { resolved ->
+                        _currentTrack.value = resolved
+                        persistPlaybackSnapshot()
+                    }
                 }
                 return@launch
             }
@@ -731,6 +932,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (url.contains("/artist/", ignoreCase = true) && cleanQuery.isNotBlank()) {
                 openArtistProfile(cleanQuery)
             } else if (url.contains("spotify.com", ignoreCase = true) || url.contains("deezer.com", ignoreCase = true)) {
+                _recentUrls.value = store.addRecentUrl(url)
                 val track = YouTubeMusicClient.search(cleanQuery, SearchFilter.SONGS).tracks.firstOrNull()
                 if (track != null) {
                     playTrack(track)
@@ -742,11 +944,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importPlaylistFromUrl(url: String, onDone: (Boolean, String) -> Unit) {
+        val cleanUrl = YouTubeMusicClient.extractFirstUrl(url) ?: url.trim()
         viewModelScope.launch {
             _isImportingPlaylist.value = true
-            val imported = PlaylistImporterAndLyrics.importFromUrl(url)
+            val imported = PlaylistImporterAndLyrics.importFromUrl(cleanUrl)
             _isImportingPlaylist.value = false
             if (imported != null && imported.tracks.isNotEmpty()) {
+                _recentUrls.value = store.addRecentUrl(cleanUrl)
                 _localPlaylists.value = store.saveImportedPlaylist(imported)
                 onDone(true, "Imported \"${imported.title}\" (${imported.tracks.size} tracks)")
             } else {
@@ -756,49 +960,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Play a video strictly from a URL (e.g. YouTube stories, podcasts, or direct video links).
-     * Plain-text keyword searches are rejected so URL input is mandatory.
+     * Play a video or audio track from a URL (YouTube, YT Shorts, YT Music, or direct media URL).
      */
-    fun playVideoFromUrl(rawUrl: String, onDone: (Boolean, String) -> Unit) {
-        val url = rawUrl.trim()
-        if (url.isBlank() || (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true))) {
-            onDone(false, "URL is required. Paste a valid YouTube or video URL.")
+    fun playVideoFromUrl(
+        rawUrl: String,
+        preferVideo: Boolean = true,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val extracted = YouTubeMusicClient.extractFirstUrl(rawUrl) ?: rawUrl.trim()
+        if (extracted.isBlank() || (!extracted.startsWith("http://", ignoreCase = true) && !extracted.startsWith("https://", ignoreCase = true))) {
+            onDone(false, "URL is required. Paste a valid YouTube or direct media URL.")
             return
         }
 
-        val ytId = YouTubeMusicClient.extractYouTubeVideoId(url)
+        val ytId = YouTubeMusicClient.extractYouTubeVideoId(extracted)
         if (!ytId.isNullOrBlank()) {
+            _recentUrls.value = store.addRecentUrl(extracted)
+            val isYtMusic = extracted.contains("music.youtube.com", ignoreCase = true)
             val videoTrack = YuriTrack(
                 id = ytId,
                 title = "Loading video...",
-                artist = "YouTube",
+                artist = if (isYtMusic) "YouTube Music" else "YouTube",
                 thumbnailUrl = "https://i.ytimg.com/vi/$ytId/hqdefault.jpg",
-                isVideo = true
+                isVideo = preferVideo,
+                isGeneralVideo = !isYtMusic
             )
-            playTrack(videoTrack, fromPlaylist = listOf(videoTrack))
-            onDone(true, "Playing video")
+            playTrack(
+                track = videoTrack,
+                fromPlaylist = null,
+                forcePlayerMode = if (preferVideo) PlayerMode.VIDEO else PlayerMode.AUDIO
+            )
+            onDone(true, if (preferVideo) "Playing video" else "Playing audio")
             return
         }
 
-        val lower = url.substringBefore("?").lowercase()
+        val lower = extracted.substringBefore("?").lowercase()
         val isDirectMedia = lower.endsWith(".mp4") || lower.endsWith(".m3u8") ||
             lower.endsWith(".webm") || lower.endsWith(".mkv") ||
             lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
             lower.endsWith(".ogg") || lower.endsWith(".wav")
         if (isDirectMedia) {
-            val cleanName = url.substringAfterLast("/").substringBefore("?").ifBlank { "Video Stream" }
+            _recentUrls.value = store.addRecentUrl(extracted)
+            val cleanName = extracted.substringAfterLast("/").substringBefore("?").ifBlank { "Video Stream" }
+            val isAudioOnlyExt = lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".ogg") || lower.endsWith(".wav")
             val directTrack = YuriTrack(
-                id = url,
+                id = extracted,
                 title = cleanName,
                 artist = "Direct URL",
-                isVideo = true
+                isVideo = preferVideo && !isAudioOnlyExt,
+                isGeneralVideo = preferVideo && !isAudioOnlyExt
             )
-            playTrack(directTrack, fromPlaylist = listOf(directTrack))
-            onDone(true, "Playing video stream")
+            playTrack(
+                track = directTrack,
+                fromPlaylist = listOf(directTrack),
+                forcePlayerMode = if (preferVideo && !isAudioOnlyExt) PlayerMode.VIDEO else PlayerMode.AUDIO
+            )
+            onDone(true, "Playing media stream")
             return
         }
 
-        onDone(false, "Invalid video URL. Use a YouTube link (youtube.com / youtu.be) or direct media URL.")
+        onDone(false, "Invalid URL. Use a YouTube link (youtube.com / youtu.be) or direct .mp4/.m3u8/.mp3 URL.")
     }
 
     // --- Home & Moods ---
@@ -806,13 +1027,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isHomeLoading.value = true
             _selectedMood.value = null
+            val seed = homeRefreshSeed++
             val shelves = YouTubeMusicClient.fetchHome(
                 favoriteChannels = _followedArtists.value,
                 preferredArtists = store.getSelectedArtists(),
-                preferredGenres = store.getSelectedGenres()
+                preferredGenres = store.getSelectedGenres(),
+                recentTracks = _historyTracks.value,
+                likedTracks = _likedTracks.value,
+                artistPlayCounts = store.getArtistPlayCounts(),
+                separateMusicAndVideo = true,
+                includeMusicVideos = _enableMusicVideos.value,
+                refreshSeed = seed
             )
             _homeShelves.value = shelves
             _isHomeLoading.value = false
+        }
+    }
+
+    // --- Dedicated Video Hub ---
+    fun loadVideoHome() {
+        viewModelScope.launch {
+            _isVideoHomeLoading.value = true
+            val shelves = YouTubeMusicClient.fetchVideoHome(
+                favoriteChannels = _followedArtists.value,
+                preferredArtists = store.getSelectedArtists(),
+                enableGeneralYtVideo = _enableGeneralYtVideo.value
+            )
+            _videoShelves.value = shelves
+            _isVideoHomeLoading.value = false
+        }
+    }
+
+    fun updateVideoQuery(q: String) {
+        _videoQuery.value = q
+        videoSearchJob?.cancel()
+        if (q.isBlank()) {
+            _isVideoSearching.value = false
+            _videoSearchResults.value = emptyList()
+            return
+        }
+        videoSearchJob = viewModelScope.launch {
+            delay(450)
+            runVideoSearch(q.trim())
+        }
+    }
+
+    fun setVideoSearchMode(mode: SearchFilter) {
+        val effective = if (mode == SearchFilter.YT_VIDEOS && !_enableGeneralYtVideo.value) {
+            SearchFilter.VIDEOS
+        } else mode
+        _videoSearchMode.value = effective
+        val q = _videoQuery.value.trim()
+        if (q.isNotBlank()) {
+            videoSearchJob?.cancel()
+            videoSearchJob = viewModelScope.launch { runVideoSearch(q) }
+        }
+    }
+
+    fun performVideoSearch(query: String = _videoQuery.value) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        _videoQuery.value = clean
+        videoSearchJob?.cancel()
+        videoSearchJob = viewModelScope.launch { runVideoSearch(clean) }
+    }
+
+    private suspend fun runVideoSearch(clean: String) {
+        if (clean.isBlank()) return
+        _isVideoSearching.value = true
+        try {
+            val mode = if (_videoSearchMode.value == SearchFilter.YT_VIDEOS && !_enableGeneralYtVideo.value) {
+                SearchFilter.VIDEOS
+            } else _videoSearchMode.value
+            val tracks = YouTubeMusicClient.search(clean, mode).tracks
+            if (_videoQuery.value.trim() == clean) {
+                _videoSearchResults.value = tracks.map {
+                    it.copy(isVideo = true, isGeneralVideo = mode == SearchFilter.YT_VIDEOS)
+                }
+            }
+        } finally {
+            if (_videoQuery.value.trim() == clean) _isVideoSearching.value = false
         }
     }
 
@@ -825,7 +1119,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isHomeLoading.value = true
             val songRes = YouTubeMusicClient.search(mood.query, SearchFilter.SONGS)
-            val videoRes = YouTubeMusicClient.search("${mood.query} mv", SearchFilter.VIDEOS)
+            val videoRes = if (_enableMusicVideos.value) {
+                YouTubeMusicClient.search("${mood.query} mv", SearchFilter.VIDEOS)
+            } else {
+                SearchResults()
+            }
             val plRes = YouTubeMusicClient.search(mood.query, SearchFilter.PLAYLISTS)
             _homeShelves.value = listOfNotNull(
                 if (songRes.tracks.isNotEmpty()) HomeShelf(
@@ -834,7 +1132,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     badge = mood.tag,
                     items = songRes.tracks
                 ) else null,
-                if (videoRes.tracks.isNotEmpty()) HomeShelf(
+                if (_enableMusicVideos.value && videoRes.tracks.isNotEmpty()) HomeShelf(
                     title = "${mood.label} music videos",
                     subtitle = "Watch and listen",
                     badge = "MV",
@@ -935,8 +1233,114 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _openedPlaylist.value = null
     }
 
-    fun createPlaylist(title: String) {
-        _localPlaylists.value = store.createPlaylist(title)
+    fun createPlaylist(title: String, subtitle: String = "Playlist") {
+        _localPlaylists.value = store.createPlaylist(title, subtitle)
+    }
+
+    fun toggleLibraryGridMode() {
+        val next = !_libraryGridMode.value
+        _libraryGridMode.value = next
+        store.setFlag("library_grid_mode", next)
+    }
+
+    fun setLibrarySort(option: LibrarySortOption) {
+        _librarySort.value = option
+    }
+
+    fun togglePinPlaylist(playlistId: String) {
+        _localPlaylists.value = store.togglePinPlaylist(playlistId)
+        if (_openedPlaylist.value?.id == playlistId) {
+            _openedPlaylist.value = _localPlaylists.value.find { it.id == playlistId }
+        }
+    }
+
+    fun duplicatePlaylist(playlistId: String) {
+        _localPlaylists.value = store.duplicatePlaylist(playlistId)
+    }
+
+    fun enhancePlaylist(playlistId: String, onDone: (Int) -> Unit = {}) {
+        val pl = _localPlaylists.value.find { it.id == playlistId } ?: return
+        if (_isEnhancingPlaylist.value) return
+        viewModelScope.launch {
+            _isEnhancingPlaylist.value = true
+            try {
+                val existingIds = pl.tracks.map { it.id }.toSet()
+                val seed = pl.tracks.shuffled().firstOrNull()
+                val candidates = if (seed != null) {
+                    runCatching { YouTubeMusicClient.getUpNextQueue(seed.id, seed.playlistId).tracks }
+                        .getOrDefault(emptyList())
+                } else {
+                    val q = pl.title.ifBlank { store.getSelectedArtists().firstOrNull() ?: "japanese rock" }
+                    runCatching { YouTubeMusicClient.search(q, SearchFilter.SONGS).tracks }
+                        .getOrDefault(emptyList())
+                }
+                val fresh = candidates.filter { it.id !in existingIds && !it.isGeneralVideo }.distinctBy { it.id }.take(5)
+                if (fresh.isNotEmpty()) {
+                    _localPlaylists.value = store.addTracksToPlaylist(playlistId, fresh)
+                    if (_openedPlaylist.value?.id == playlistId) {
+                        _openedPlaylist.value = _localPlaylists.value.find { it.id == playlistId }
+                    }
+                }
+                onDone(fresh.size)
+            } finally {
+                _isEnhancingPlaylist.value = false
+            }
+        }
+    }
+
+    fun generateSmartPlaylist(prompt: String, onDone: (Boolean, String) -> Unit) {
+        val clean = prompt.trim()
+        if (clean.isBlank()) {
+            onDone(false, "Enter a vibe or artist name")
+            return
+        }
+        viewModelScope.launch {
+            _isImportingPlaylist.value = true
+            try {
+                val found = runCatching {
+                    YouTubeMusicClient.search(clean, SearchFilter.SONGS).tracks
+                }.getOrDefault(emptyList()).distinctBy { it.id }.take(18)
+                if (found.isEmpty()) {
+                    onDone(false, "Couldn't find songs for \"$clean\"")
+                } else {
+                    val title = clean.replaceFirstChar { it.uppercase() }
+                    _localPlaylists.value = store.createPlaylistWithTracks(
+                        title = title,
+                        subtitle = "Smart Mix • $clean",
+                        tracks = found
+                    )
+                    _localPlaylists.value.firstOrNull()?.let { _openedPlaylist.value = it }
+                    onDone(true, "Created \"$title\" (${found.size} songs)")
+                }
+            } finally {
+                _isImportingPlaylist.value = false
+            }
+        }
+    }
+
+    suspend fun quickSearchSongs(query: String): List<YuriTrack> {
+        val clean = query.trim()
+        if (clean.isBlank()) return emptyList()
+        return runCatching { YouTubeMusicClient.search(clean, SearchFilter.SONGS).tracks }
+            .getOrDefault(emptyList())
+    }
+
+    fun startSongRadio(track: YuriTrack) {
+        viewModelScope.launch {
+            resolvingStream = true
+            _isBuffering.value = true
+            val radioTracks = runCatching {
+                YouTubeMusicClient.getUpNextQueue(track.id, "RDAMVM${track.id}").tracks
+            }.getOrDefault(emptyList())
+            val list = (listOf(track) + radioTracks.filterNot { it.id == track.id }).distinctBy { it.id }
+            playTrack(
+                track,
+                fromPlaylist = list,
+                playlistId = "RDAMVM${track.id}",
+                sourceLabel = "PLAYING FROM SONG RADIO",
+                sourceSubtitle = "${track.title} Radio"
+            )
+        }
     }
 
     /** "New playlist" from a song's menu: create it and put the song in it. */
@@ -978,7 +1382,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun playTrack(
         track: YuriTrack,
         fromPlaylist: List<YuriTrack>? = null,
-        playlistId: String? = track.playlistId
+        playlistId: String? = track.playlistId,
+        forcePlayerMode: PlayerMode? = null,
+        sourceLabel: String? = null,
+        sourceSubtitle: String? = null
     ) {
         if (fromPlaylist != null && fromPlaylist.isNotEmpty()) {
             _queue.value = fromPlaylist
@@ -993,18 +1400,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // If track is explicitly a Video from Video search, switch to VIDEO mode
-        if (track.isVideo && _playerMode.value != PlayerMode.VIDEO) {
-            _playerMode.value = PlayerMode.VIDEO
+        _playSourceLabel.value = when {
+            !sourceLabel.isNullOrBlank() -> sourceLabel
+            track.isGeneralVideo -> "PLAYING FROM YOUTUBE"
+            playlistId?.startsWith("RD") == true -> "PLAYING FROM SONG RADIO"
+            fromPlaylist == null && _queue.value.size > 1 -> _playSourceLabel.value
+            else -> "PLAYING FROM QUEUE"
+        }
+        _playSourceSubtitle.value = when {
+            !sourceSubtitle.isNullOrBlank() -> sourceSubtitle
+            !sourceLabel.isNullOrBlank() -> track.artist
+            fromPlaylist == null && _queue.value.size > 1 && _playSourceSubtitle.value.isNotBlank() -> _playSourceSubtitle.value
+            else -> track.artist
         }
 
-        startPlayingTrack(track, fetchUpNext = fromPlaylist == null, playlistId = playlistId)
+        val videoFeaturesEnabled = _enableMusicVideos.value || _enableGeneralYtVideo.value
+        val targetMode = when {
+            !videoFeaturesEnabled -> PlayerMode.AUDIO
+            forcePlayerMode != null -> forcePlayerMode
+            track.isGeneralVideo && _enableGeneralYtVideo.value -> PlayerMode.VIDEO
+            track.isVideo && _enableMusicVideos.value && _autoVideoForMv.value -> PlayerMode.VIDEO
+            else -> PlayerMode.AUDIO
+        }
+        _playerMode.value = targetMode
+
+        startPlayingTrack(track, fetchUpNext = fromPlaylist == null, playlistId = playlistId, resumePositionMs = 0L)
+    }
+
+    /** Switch to or find the official Music Video (MV) for any track and play it in Video mode. */
+    fun playAsVideo(track: YuriTrack) {
+        if (!_enableMusicVideos.value && !_enableGeneralYtVideo.value) return
+        if (_currentTrack.value?.id == track.id && _hasVideoAvailable.value) {
+            if (_playerMode.value != PlayerMode.VIDEO) togglePlayerMode()
+            return
+        }
+        if (track.isVideo) {
+            playTrack(track, forcePlayerMode = PlayerMode.VIDEO)
+            return
+        }
+        viewModelScope.launch {
+            val mvMatch = runCatching {
+                YouTubeMusicClient.search("${track.title} ${track.artist} official mv", SearchFilter.VIDEOS)
+                    .tracks.firstOrNull()
+            }.getOrNull()
+            val target = mvMatch ?: track.copy(isVideo = true)
+            playTrack(target, forcePlayerMode = PlayerMode.VIDEO)
+        }
+    }
+
+    private fun recordTrackPlayed(track: YuriTrack) {
+        if (track.title.startsWith("Loading")) return
+        val toVideoHistory = track.isGeneralVideo || (track.isVideo && _separateVideoHistory.value)
+        if (toVideoHistory) {
+            _videoHistoryTracks.value = store.recordVideoHistory(track)
+        } else {
+            _historyTracks.value = store.recordHistory(track)
+            store.incrementArtistPlayCount(track.artist)
+        }
     }
 
     private fun startPlayingTrack(
         track: YuriTrack,
         fetchUpNext: Boolean,
-        playlistId: String? = track.playlistId
+        playlistId: String? = track.playlistId,
+        resumePositionMs: Long = 0L
     ) {
         playJob?.cancel()
         _currentTrack.value = track
@@ -1012,39 +1471,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isBuffering.value = true
         // Like Spotify: the old song stops right away instead of playing on while the new one loads.
         mediaController?.pause()
-        _positionMs.value = 0L
+        _positionMs.value = resumePositionMs.coerceAtLeast(0L)
         _durationMs.value = track.durationSeconds * 1000L
         _syncedLyrics.value = emptyList()
         _lyricsText.value = null
-        _hasVideoAvailable.value = false
+        subtitleJob?.cancel()
+        _videoSubtitles.value = emptyList()
+        _selectedSubtitleTrack.value = null
+        _subtitleCues.value = emptyList()
+        _isSubtitlesLoading.value = false
+        _hasVideoAvailable.value = track.isVideo
         _errorBanner.value = null
-        _historyTracks.value = store.recordHistory(track)
+        recordTrackPlayed(track)
+        persistPlaybackSnapshot()
 
         playJob = viewModelScope.launch {
-            // Fetch YT Music Up Next queue + Synced LRC / YT Music Lyrics in parallel
+            // Fetch Up Next queue + Synced LRC / YT Music Lyrics in parallel
             launch {
-                val upNext = YouTubeMusicClient.getUpNextQueue(track.id, playlistId)
-                if (fetchUpNext && upNext.tracks.isNotEmpty()) {
-                    val merged = (listOf(track) + upNext.tracks.filterNot { it.id == track.id })
-                    _queue.value = merged
-                    _currentIndex.value = 0
+                if (track.isGeneralVideo) {
+                    if (fetchUpNext) {
+                        val related = YouTubeMusicClient.getRelatedYouTubeVideos(track.id)
+                        if (related.isNotEmpty()) {
+                            _queue.value = listOf(track) + related.filterNot { it.id == track.id }
+                            _currentIndex.value = 0
+                            persistPlaybackSnapshot()
+                        }
+                    }
+                } else {
+                    val upNext = YouTubeMusicClient.getUpNextQueue(track.id, playlistId)
+                    if (fetchUpNext && upNext.tracks.isNotEmpty()) {
+                        val merged = (listOf(track) + upNext.tracks.filterNot { it.id == track.id })
+                        _queue.value = merged
+                        _currentIndex.value = 0
+                        persistPlaybackSnapshot()
+                    }
+                    _isLyricsLoading.value = true
+                    val (lrcLines, plainText) = PlaylistImporterAndLyrics.getSyncedLyrics(
+                        title = track.title,
+                        artist = track.artist,
+                        lyricsBrowseId = upNext.lyricsBrowseId
+                    )
+                    _syncedLyrics.value = lrcLines
+                    _lyricsText.value = plainText
+                    _isLyricsLoading.value = false
                 }
-                _isLyricsLoading.value = true
-                val (lrcLines, plainText) = PlaylistImporterAndLyrics.getSyncedLyrics(
-                    title = track.title,
-                    artist = track.artist,
-                    lyricsBrowseId = upNext.lyricsBrowseId
-                )
-                _syncedLyrics.value = lrcLines
-                _lyricsText.value = plainText
-                _isLyricsLoading.value = false
             }
 
             // Resolve playable Audio & Video stream URLs with selected quality
             val streams = YouTubeMusicClient.resolveStreams(
                 videoId = track.id,
                 audioQuality = _audioQuality.value,
-                videoQuality = _videoQuality.value
+                videoQuality = _videoQuality.value,
+                preferSubtitles = track.isGeneralVideo
             )
             if (streams == null) {
                 resolvingStream = false
@@ -1062,6 +1540,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ).also { updated ->
                     _currentTrack.value = updated
                     _queue.value = _queue.value.map { if (it.id == updated.id) updated else it }
+                    recordTrackPlayed(updated)
                 }
             } else {
                 track
@@ -1073,23 +1552,130 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (streams.durationMs > 0) {
                 _durationMs.value = streams.durationMs
             }
+            _videoSubtitles.value = streams.subtitles
+            autoSelectSubtitleIfNeeded(resolvedTrack, streams.subtitles)
 
-            val urlToPlay = if (_playerMode.value == PlayerMode.VIDEO && streams.hasVideo) {
-                streams.videoUrl ?: streams.audioUrl
-            } else {
-                streams.audioUrl ?: streams.videoUrl
-            }
-
-            if (urlToPlay.isNullOrBlank()) {
-                resolvingStream = false
-                _isBuffering.value = false
-                skipUnplayable(resolvedTrack)
-                return@launch
-            }
-
-            playUrlOnController(urlToPlay, resolvedTrack, startPositionMs = 0L)
+            playResolvedStream(streams, resolvedTrack, startPositionMs = resumePositionMs)
         }
     }
+
+    private fun autoSelectSubtitleIfNeeded(
+        track: YuriTrack,
+        subtitles: List<VideoSubtitleTrack>
+    ) {
+        if (subtitles.isNotEmpty() && preferredSubtitleLang != "" && _selectedSubtitleTrack.value == null) {
+            val shouldAutoEnable = track.isGeneralVideo || !preferredSubtitleLang.isNullOrBlank()
+            if (shouldAutoEnable) {
+                pickDefaultSubtitle(subtitles, preferredSubtitleLang)?.let { picked ->
+                    selectVideoSubtitle(picked, persistChoice = false)
+                }
+            }
+        }
+    }
+
+    private fun pickDefaultSubtitle(
+        tracks: List<VideoSubtitleTrack>,
+        preferredLang: String?
+    ): VideoSubtitleTrack? {
+        if (tracks.isEmpty()) return null
+        val deviceLang = java.util.Locale.getDefault().language.lowercase()
+        val candidates = listOfNotNull(
+            preferredLang?.takeIf { it.isNotBlank() }?.lowercase(),
+            deviceLang.takeIf { it.isNotBlank() },
+            "id",
+            "en"
+        ).distinct()
+        for (lang in candidates) {
+            tracks.firstOrNull { !it.isAutoGenerated && it.languageCode.lowercase().startsWith(lang) }?.let { return it }
+            tracks.firstOrNull { it.languageCode.lowercase().startsWith(lang) }?.let { return it }
+        }
+        return tracks.firstOrNull { !it.isAutoGenerated } ?: tracks.first()
+    }
+
+    fun selectVideoSubtitle(track: VideoSubtitleTrack?, persistChoice: Boolean = true) {
+        subtitleJob?.cancel()
+        _selectedSubtitleTrack.value = track
+        if (persistChoice) {
+            preferredSubtitleLang = track?.languageCode ?: ""
+            store.setPrefString("preferred_subtitle_lang", preferredSubtitleLang)
+        }
+        if (track == null) {
+            _subtitleCues.value = emptyList()
+            _isSubtitlesLoading.value = false
+            if (_currentTrack.value?.isGeneralVideo == true) {
+                _syncedLyrics.value = emptyList()
+            }
+            return
+        }
+        subtitleJob = viewModelScope.launch {
+            _isSubtitlesLoading.value = true
+            val cues = YouTubeMusicClient.fetchVideoSubtitles(track.url)
+            if (_selectedSubtitleTrack.value?.url == track.url) {
+                _subtitleCues.value = cues
+                _isSubtitlesLoading.value = false
+                if (_currentTrack.value?.isGeneralVideo == true) {
+                    _syncedLyrics.value = cues.map { LyricLine(it.startMs, it.text) }
+                }
+            }
+        }
+    }
+
+    private fun playResolvedStream(
+        streams: StreamResult,
+        track: YuriTrack,
+        startPositionMs: Long,
+        allowMerged: Boolean = true
+    ) {
+        val wantVideo = _playerMode.value == PlayerMode.VIDEO && streams.hasVideo
+        if (wantVideo && allowMerged &&
+            _videoQuality.value.maxHeight >= 720 &&
+            !streams.videoOnlyUrl.isNullOrBlank() &&
+            !streams.audioUrl.isNullOrBlank()
+        ) {
+            val metadata = buildMediaMetadata(track)
+            val videoItem = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(streams.videoOnlyUrl)
+                .setMediaMetadata(metadata)
+                .build()
+            if (YuriMediaService.playMergedMedia(videoItem, streams.audioUrl, startPositionMs)) {
+                isUsingMergedVideo = true
+                mediaController?.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
+                resolvingStream = false
+                refreshBuffering()
+                YuriMusicWidgetProvider.refreshAll(
+                    getApplication(), track.title, track.artist, true, artUrl = track.highResThumbnail
+                )
+                persistPlaybackSnapshot()
+                return
+            }
+        }
+
+        isUsingMergedVideo = false
+        val urlToPlay = if (wantVideo) {
+            streams.videoUrl ?: streams.audioUrl
+        } else {
+            streams.audioUrl ?: streams.videoUrl
+        }
+
+        if (urlToPlay.isNullOrBlank()) {
+            resolvingStream = false
+            _isBuffering.value = false
+            skipUnplayable(track)
+            return
+        }
+
+        playUrlOnController(urlToPlay, track, startPositionMs = startPositionMs)
+    }
+
+    private fun buildMediaMetadata(track: YuriTrack): MediaMetadata =
+        MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setDisplayTitle(track.title)
+            .setArtist(track.artist)
+            .setSubtitle(track.artist)
+            .setArtworkUri(Uri.parse(track.highResThumbnail))
+            .build()
 
     private fun playUrlOnController(url: String, track: YuriTrack, startPositionMs: Long) {
         val controller = mediaController ?: run {
@@ -1097,13 +1683,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isBuffering.value = false
             return
         }
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setDisplayTitle(track.title)
-            .setArtist(track.artist)
-            .setSubtitle(track.artist)
-            .setArtworkUri(Uri.parse(track.highResThumbnail))
-            .build()
+        val metadata = buildMediaMetadata(track)
 
         val mediaItem = MediaItem.Builder()
             .setMediaId(track.id)
@@ -1123,15 +1703,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         YuriMusicWidgetProvider.refreshAll(
             getApplication(), track.title, track.artist, true, artUrl = track.highResThumbnail
         )
+        persistPlaybackSnapshot()
+    }
+
+    fun resumeFromWidget() {
+        if (_currentTrack.value == null) {
+            restoreLastPlaybackIfNeeded()
+        }
+        val curTrack = _currentTrack.value ?: return
+        val controller = mediaController
+        if (controller == null) {
+            pendingAutoResumePositionMs = _positionMs.value
+            return
+        }
+        if (controller.mediaItemCount == 0 || controller.currentMediaItem?.mediaId != curTrack.id) {
+            startPlayingTrack(
+                track = curTrack,
+                fetchUpNext = _queue.value.size <= 1,
+                playlistId = curTrack.playlistId,
+                resumePositionMs = _positionMs.value
+            )
+        } else if (!controller.playWhenReady) {
+            controller.play()
+            _isPlaying.value = true
+        }
     }
 
     fun togglePlayPause() {
         val controller = mediaController ?: return
+        val curTrack = _currentTrack.value
+        // If restored from a cold launch (no media loaded in ExoPlayer yet), resolve and resume!
+        if (curTrack != null && (controller.mediaItemCount == 0 || controller.currentMediaItem?.mediaId != curTrack.id)) {
+            startPlayingTrack(
+                track = curTrack,
+                fetchUpNext = _queue.value.size <= 1,
+                playlistId = curTrack.playlistId,
+                resumePositionMs = _positionMs.value
+            )
+            return
+        }
         // Use playWhenReady, not isPlaying: isPlaying is false while buffering,
         // which made "pause" during loading call play() again (nothing happened).
         if (controller.playWhenReady && controller.playbackState != Player.STATE_ENDED) {
             controller.pause()
             _isPlaying.value = false
+            persistPlaybackSnapshot()
         } else {
             if (controller.playbackState == Player.STATE_ENDED) controller.seekTo(0L)
             controller.play()
@@ -1142,32 +1758,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun seekTo(ms: Long) {
         mediaController?.seekTo(ms.coerceAtLeast(0L))
         _positionMs.value = ms.coerceAtLeast(0L)
+        persistPlaybackSnapshot()
     }
 
     fun togglePlayerMode() {
-        if (!_hasVideoAvailable.value && _playerMode.value == PlayerMode.AUDIO) return
+        if (_playerMode.value == PlayerMode.AUDIO) {
+            if (!_hasVideoAvailable.value || (!_enableMusicVideos.value && !_enableGeneralYtVideo.value)) return
+        }
         val newMode = if (_playerMode.value == PlayerMode.AUDIO) PlayerMode.VIDEO else PlayerMode.AUDIO
         _playerMode.value = newMode
         val track = _currentTrack.value ?: return
         val streams = currentStreamResult ?: return
         val currentPos = mediaController?.currentPosition ?: _positionMs.value
-        val targetUrl = if (newMode == PlayerMode.VIDEO && streams.hasVideo) {
-            streams.videoUrl ?: streams.audioUrl
-        } else {
-            streams.audioUrl ?: streams.videoUrl
-        }
-        if (!targetUrl.isNullOrBlank()) {
-            playUrlOnController(targetUrl, track, startPositionMs = currentPos)
-        }
+        playResolvedStream(streams, track, startPositionMs = currentPos)
     }
 
     fun setAudioQuality(quality: AudioQuality) {
         _audioQuality.value = quality
+        store.setAudioQuality(quality)
         reloadCurrentWithQuality()
     }
 
     fun setVideoQuality(quality: VideoQuality) {
         _videoQuality.value = quality
+        store.setVideoQuality(quality)
         reloadCurrentWithQuality()
     }
 
@@ -1178,18 +1792,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val streams = YouTubeMusicClient.resolveStreams(
                 videoId = track.id,
                 audioQuality = _audioQuality.value,
-                videoQuality = _videoQuality.value
+                videoQuality = _videoQuality.value,
+                preferSubtitles = track.isGeneralVideo
             ) ?: return@launch
             currentStreamResult = streams
             _hasVideoAvailable.value = streams.hasVideo
-            val targetUrl = if (_playerMode.value == PlayerMode.VIDEO && streams.hasVideo) {
-                streams.videoUrl ?: streams.audioUrl
-            } else {
-                streams.audioUrl ?: streams.videoUrl
+            if (streams.subtitles.isNotEmpty()) {
+                _videoSubtitles.value = streams.subtitles
+                autoSelectSubtitleIfNeeded(track, streams.subtitles)
             }
-            if (!targetUrl.isNullOrBlank()) {
-                playUrlOnController(targetUrl, track, startPositionMs = currentPos)
-            }
+            playResolvedStream(streams, track, startPositionMs = currentPos)
         }
     }
 
@@ -1265,29 +1877,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Find new songs: YT Music "up next" from a few different seeds, then an artist radio
-     * search, then Home recommendations. Never returns songs already in the queue.
+     * Find new tracks: for general YouTube videos, fetch related YT videos; for music,
+     * use YT Music "up next", then artist radio, then Home recommendations.
      */
     private suspend fun findMoreTracks(queue: List<YuriTrack>): List<YuriTrack> {
         val ids = queue.map { it.id }.toSet()
+        val current = _currentTrack.value ?: queue.lastOrNull()
+        if (current?.isGeneralVideo == true) {
+            val relatedYt = runCatching { YouTubeMusicClient.getRelatedYouTubeVideos(current.id) }
+                .getOrDefault(emptyList())
+                .filter { it.id !in ids }
+            if (relatedYt.isNotEmpty()) return relatedYt
+        }
+
         val seeds = (listOfNotNull(_currentTrack.value, queue.lastOrNull()) + queue.takeLast(12).shuffled())
             .distinctBy { it.id }
             .take(4)
         for (seed in seeds) {
             val related = runCatching { YouTubeMusicClient.getUpNextQueue(seed.id, seed.playlistId).tracks }
                 .getOrDefault(emptyList())
-                .filter { it.id !in ids }
+                .filter { it.id !in ids && !it.isGeneralVideo }
                 .distinctBy { it.id }
             if (related.size >= 3) return related
         }
-        val artist = (_currentTrack.value ?: queue.lastOrNull())?.artist.orEmpty()
+        val artist = current?.artist.orEmpty()
         if (artist.isNotBlank()) {
             val radio = runCatching { YouTubeMusicClient.search("$artist radio", SearchFilter.SONGS).tracks }
                 .getOrDefault(emptyList())
                 .filter { it.id !in ids }
             if (radio.isNotEmpty()) return radio.shuffled().take(20)
         }
-        return _homeShelves.value.flatMap { it.items }.filter { it.id !in ids }.distinctBy { it.id }.shuffled().take(20)
+        return _homeShelves.value.flatMap { it.items }
+            .filter { it.id !in ids && !it.isGeneralVideo }
+            .distinctBy { it.id }
+            .shuffled()
+            .take(20)
     }
 
     /** A song couldn't be loaded: skip it automatically (Spotify-style), but don't loop forever. */
@@ -1307,22 +1931,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun recoverFromPlaybackError() {
         val track = _currentTrack.value ?: return
+        val resumeAt = mediaController?.currentPosition ?: _positionMs.value
+        val existingStreams = currentStreamResult
+        if (isUsingMergedVideo && existingStreams != null) {
+            // Fall back from merged adaptive stream to muxed progressive stream cleanly
+            isUsingMergedVideo = false
+            playResolvedStream(existingStreams, track, startPositionMs = resumeAt, allowMerged = false)
+            return
+        }
         if (errorRetryTrackId != track.id) {
             // First error for this song: fresh stream link, continue from the same position
             errorRetryTrackId = track.id
-            val resumeAt = mediaController?.currentPosition ?: 0L
             viewModelScope.launch {
                 val streams = runCatching {
                     YouTubeMusicClient.resolveStreams(track.id, _audioQuality.value, _videoQuality.value)
                 }.getOrNull()
-                val url = streams?.let {
-                    if (_playerMode.value == PlayerMode.VIDEO && it.hasVideo) it.videoUrl ?: it.audioUrl
-                    else it.audioUrl ?: it.videoUrl
-                }
-                if (url.isNullOrBlank()) skipUnplayable(track)
-                else {
+                if (streams == null) {
+                    skipUnplayable(track)
+                } else {
                     currentStreamResult = streams
-                    playUrlOnController(url, track, startPositionMs = resumeAt)
+                    playResolvedStream(streams, track, startPositionMs = resumeAt, allowMerged = false)
                 }
             }
         } else {
@@ -1380,6 +2008,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addToQueue(track: YuriTrack) {
         if (_queue.value.none { it.id == track.id }) {
             _queue.value = _queue.value + track
+            persistPlaybackSnapshot()
         }
     }
 
@@ -1388,6 +2017,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val insertAt = (_currentIndex.value + 1).coerceIn(0, current.size)
         current.add(insertAt, track)
         _queue.value = current
+        persistPlaybackSnapshot()
     }
 
     fun removeFromQueue(index: Int) {
@@ -1398,6 +2028,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _currentIndex.value = (_currentIndex.value - 1).coerceAtLeast(0)
         }
         _queue.value = q
+        persistPlaybackSnapshot()
+    }
+
+    fun shuffleUpcomingQueue() {
+        val q = _queue.value
+        val cur = _currentIndex.value
+        if (cur !in q.indices || cur >= q.lastIndex) return
+        val beforeAndCurrent = q.subList(0, cur + 1)
+        val upcoming = q.subList(cur + 1, q.size).shuffled()
+        _queue.value = beforeAndCurrent + upcoming
+        persistPlaybackSnapshot()
+    }
+
+    fun clearUpcomingQueue() {
+        val q = _queue.value
+        val cur = _currentIndex.value
+        if (cur !in q.indices) return
+        _queue.value = q.subList(0, cur + 1)
+        persistPlaybackSnapshot()
     }
 
     fun playQueueIndex(index: Int) {
@@ -1410,6 +2059,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Modes & Audio Effects ---
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+        store.setShuffle(_isShuffle.value)
         YuriMediaService.syncModes(_isShuffle.value, _repeatMode.value.ordinal)
     }
 
@@ -1419,6 +2069,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             RepeatMode.ALL -> RepeatMode.ONE
             RepeatMode.ONE -> RepeatMode.OFF
         }
+        store.setRepeatMode(_repeatMode.value)
         YuriMediaService.syncModes(_isShuffle.value, _repeatMode.value.ordinal)
     }
 
@@ -1483,6 +2134,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        persistPlaybackSnapshot()
         mediaController?.release()
         super.onCleared()
     }

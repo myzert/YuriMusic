@@ -91,6 +91,7 @@ import coil.imageLoader
 import com.yurimusic.data.model.AudioQuality
 import com.yurimusic.data.model.VideoQuality
 import com.yurimusic.ui.components.BrutalistChip
+import com.yurimusic.ui.components.DevicePickerSheet
 import com.yurimusic.ui.theme.AccentColorPresets
 import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.util.DeviceSupport
@@ -110,6 +111,11 @@ data class SettingsState(
     val pauseForOtherApps: Boolean,
     val keepScreenOn: Boolean,
     val phoneEffects: Boolean = true,
+    val enableMusicVideos: Boolean = false,
+    val enableGeneralYtVideo: Boolean = false,
+    val autoVideoForMv: Boolean = true,
+    val separateVideoHistory: Boolean = true,
+    val autoResumeOnLaunch: Boolean = false,
     val updateState: com.yurimusic.update.UpdateState = com.yurimusic.update.UpdateState.Idle,
     val autoCheckUpdates: Boolean = true,
     val updateNotifications: Boolean = true
@@ -134,6 +140,12 @@ class SettingsActions(
     val onClearListeningHistory: () -> Unit,
     val audioSessionId: () -> Int?,
     val onSetPhoneEffects: (Boolean) -> Unit = {},
+    val onSetEnableMusicVideos: (Boolean) -> Unit = {},
+    val onSetEnableGeneralYtVideo: (Boolean) -> Unit = {},
+    val onSetAutoVideoForMv: (Boolean) -> Unit = {},
+    val onSetSeparateVideoHistory: (Boolean) -> Unit = {},
+    val onSetAutoResumeOnLaunch: (Boolean) -> Unit = {},
+    val onClearVideoHistory: () -> Unit = {},
     val onCheckForUpdates: () -> Unit = {},
     val onOpenUpdate: () -> Unit = {},
     val onSetAutoCheckUpdates: (Boolean) -> Unit = {},
@@ -154,6 +166,19 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
     // Re-check things the user may have changed in system settings when we come back
     var bgAllowed by remember { mutableStateOf(DeviceSupport.isBackgroundPlaybackAllowed(context)) }
     var outputName by remember { mutableStateOf(DeviceSupport.currentOutputName(context)) }
+    var showDevicePicker by remember { mutableStateOf(false) }
+
+    if (showDevicePicker) {
+        DevicePickerSheet(
+            onDismiss = {
+                showDevicePicker = false
+                outputName = DeviceSupport.currentOutputName(context)
+            },
+            onChanged = {
+                outputName = DeviceSupport.currentOutputName(context)
+            }
+        )
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, e ->
@@ -222,7 +247,7 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 icon = Icons.Default.Speaker,
                 title = "Connect to a device",
                 subtitle = "Listening on: $outputName",
-                onClick = { DeviceSupport.openOutputSwitcher(context) }
+                onClick = { showDevicePicker = true }
             )
         }
         item {
@@ -266,8 +291,53 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             )
         }
 
+        // ---------------- Music & Video ----------------
+        item { Header("Video & Media") }
+        item {
+            SwitchRow(
+                "Show Music Videos (MV)",
+                "Enable MV shelves on Home, Music Videos search filter, and Song / Video switch in Player",
+                state.enableMusicVideos,
+                actions.onSetEnableMusicVideos
+            )
+        }
+        item {
+            SwitchRow(
+                "General YouTube video search & URL",
+                "Show YT Videos filter, Play Video URL button, and general YouTube video playback",
+                state.enableGeneralYtVideo,
+                actions.onSetEnableGeneralYtVideo
+            )
+        }
+        if (state.enableMusicVideos || state.enableGeneralYtVideo) {
+            item {
+                SwitchRow(
+                    "Auto-play Video for MVs",
+                    "Open Music Videos in video mode automatically (off = audio-only by default)",
+                    state.autoVideoForMv,
+                    actions.onSetAutoVideoForMv
+                )
+            }
+            item {
+                SwitchRow(
+                    "Separate video watch history",
+                    "Keep watched videos out of your Music listening history & Home mix",
+                    state.separateVideoHistory,
+                    actions.onSetSeparateVideoHistory
+                )
+            }
+        }
+
         // ---------------- Playback ----------------
         item { Header("Playback") }
+        item {
+            SwitchRow(
+                "Auto-resume on app open",
+                "Automatically start playing your last song when reopening YuriMusic (off = paused & ready)",
+                state.autoResumeOnLaunch,
+                actions.onSetAutoResumeOnLaunch
+            )
+        }
         item {
             SwitchRow("Autoplay", "Keep playing similar songs when your queue ends", state.isAutoplay) {
                 actions.onToggleAutoplay()
@@ -455,10 +525,18 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
         item {
-            NavRow(Icons.Default.DeleteOutline, "Clear listening history", "Reset Recently played") {
+            NavRow(Icons.Default.DeleteOutline, "Clear listening history", "Reset Recently played music") {
                 confirm = "Clear your listening history?" to {
                     actions.onClearListeningHistory()
                     toast = "Listening history cleared"
+                }
+            }
+        }
+        item {
+            NavRow(Icons.Default.DeleteOutline, "Clear video watch history", "Reset Recently watched videos") {
+                confirm = "Clear your video watch history?" to {
+                    actions.onClearVideoHistory()
+                    toast = "Video history cleared"
                 }
             }
         }

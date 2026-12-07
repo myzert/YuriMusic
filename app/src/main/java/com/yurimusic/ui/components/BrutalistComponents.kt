@@ -340,8 +340,8 @@ fun MangaHeroBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .fillMaxWidth(0.58f)
-                .padding(start = 16.dp)
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 172.dp)
         ) {
             if (eyebrow.isNotBlank()) {
                 Text(

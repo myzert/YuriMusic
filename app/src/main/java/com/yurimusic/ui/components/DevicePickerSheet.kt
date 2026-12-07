@@ -27,6 +27,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,12 +40,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Speaker
@@ -52,6 +56,7 @@ import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -121,33 +126,72 @@ fun DevicePickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = p.surfaceElevated, // solid, never see-through
-        scrimColor = Color.Black.copy(alpha = 0.6f)
+        containerColor = p.surface, // completely opaque dark/light surface, never see-through
+        tonalElevation = 0.dp,
+        scrimColor = Color.Black.copy(alpha = 0.72f),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(p.muted.copy(alpha = 0.45f))
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(p.surface)
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp)
+                .padding(bottom = 24.dp)
         ) {
-            // ---- Current device ----
-            Text("Current device", color = p.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(p.accent.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(iconFor(current.kind), null, tint = p.accent, modifier = Modifier.size(24.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Connect to a device",
+                    color = p.ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, "Close", tint = p.muted)
                 }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(current.name, color = p.accent, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Listening on this device", color = p.muted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // ---- Current device card ----
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(p.surfaceElevated)
+                    .border(1.dp, p.border, RoundedCornerShape(14.dp))
+                    .padding(14.dp)
+            ) {
+                Text("Current device", color = p.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(p.accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(iconFor(current.kind), null, tint = p.accent, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(current.name, color = p.accent, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Listening on this device", color = p.muted, fontSize = 12.sp)
+                    }
                 }
             }
 
@@ -185,17 +229,20 @@ fun DevicePickerSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) p.accent.copy(alpha = 0.14f) else p.surfaceElevated)
+                        .border(1.dp, if (selected) p.accent else Color.Transparent, RoundedCornerShape(12.dp))
                         .clickable {
                             DeviceSupport.selectOutput(out)
                             selectedId = DeviceSupport.selectedOutputId
                             onChanged()
                         }
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                        .padding(vertical = 12.dp, horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(iconFor(out.kind), null, tint = if (selected) p.accent else p.ink, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(16.dp))
+                    Icon(iconFor(out.kind), null, tint = if (selected) p.accent else p.ink, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
                     Text(
                         out.name,
                         color = if (selected) p.accent else p.ink,
@@ -205,12 +252,12 @@ fun DevicePickerSheet(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (selected) Icon(Icons.Default.Check, "Selected", tint = p.accent, modifier = Modifier.size(22.dp))
+                    if (selected) Icon(Icons.Default.Check, "Selected", tint = p.accent, modifier = Modifier.size(20.dp))
                 }
             }
 
-            // ---- Pair / more ----
-            Spacer(Modifier.height(6.dp))
+            // ---- Pair / system switcher ----
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 PillButton("Pair Bluetooth", Icons.Default.Bluetooth, Modifier.weight(1f)) {
                     runCatching {
@@ -219,7 +266,7 @@ fun DevicePickerSheet(
                         )
                     }
                 }
-                PillButton("More devices", Icons.Default.Cast, Modifier.weight(1f)) {
+                PillButton("System output", Icons.Default.Cast, Modifier.weight(1f)) {
                     onDismiss()
                     DeviceSupport.openOutputSwitcher(context)
                 }
@@ -234,7 +281,8 @@ private fun PillButton(label: String, icon: ImageVector, modifier: Modifier, onC
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(p.ink.copy(alpha = 0.08f))
+            .background(p.surfaceElevated)
+            .border(1.dp, p.border, RoundedCornerShape(50))
             .clickable { onClick() }
             .padding(vertical = 11.dp),
         horizontalArrangement = Arrangement.Center,

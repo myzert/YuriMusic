@@ -21,6 +21,11 @@
 package com.yurimusic.data.local
 
 import android.content.Context
+import com.yurimusic.data.model.AudioQuality
+import com.yurimusic.data.model.PlayerMode
+import com.yurimusic.data.model.RepeatMode
+import com.yurimusic.data.model.SavedPlaybackState
+import com.yurimusic.data.model.VideoQuality
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
@@ -56,12 +61,19 @@ class LocalLibraryStore(context: Context) {
         prefs.edit().putBoolean(KEY_STATIC_COVER, staticCover).apply()
     }
 
-    fun updatePlaylistMetadata(playlistId: String, title: String, thumbnailUrl: String): List<YuriPlaylist> {
+    fun updatePlaylistMetadata(
+        playlistId: String,
+        title: String,
+        thumbnailUrl: String,
+        subtitle: String? = null
+    ): List<YuriPlaylist> {
         val current = getPlaylists().map { pl ->
             if (pl.id == playlistId) {
                 pl.copy(
                     title = title.trim().ifBlank { pl.title },
-                    thumbnailUrl = thumbnailUrl.trim().ifBlank { pl.thumbnailUrl }
+                    subtitle = subtitle?.trim()?.ifBlank { "Playlist" } ?: pl.subtitle,
+                    thumbnailUrl = thumbnailUrl.trim().ifBlank { pl.thumbnailUrl },
+                    updatedAt = System.currentTimeMillis()
                 )
             } else pl
         }
@@ -215,11 +227,165 @@ class LocalLibraryStore(context: Context) {
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
+    fun getVideoHistory(): List<YuriTrack> = readTrackList(KEY_VIDEO_HISTORY)
+
+    fun recordVideoHistory(track: YuriTrack): List<YuriTrack> {
+        val current = getVideoHistory().filterNot { it.id == track.id }.toMutableList()
+        current.add(0, track)
+        val trimmed = current.take(40)
+        writeTrackList(KEY_VIDEO_HISTORY, trimmed)
+        return trimmed
+    }
+
+    fun clearVideoHistory() {
+        prefs.edit().remove(KEY_VIDEO_HISTORY).apply()
+    }
+
+    fun getRecentUrls(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_URLS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            List(arr.length()) { arr.getString(it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addRecentUrl(url: String): List<String> {
+        val clean = url.trim()
+        if (clean.isBlank()) return getRecentUrls()
+        val updated = (listOf(clean) + getRecentUrls().filterNot { it == clean }).take(8)
+        prefs.edit().putString(KEY_RECENT_URLS, JSONArray(updated).toString()).apply()
+        return updated
+    }
+
+    fun getArtistPlayCounts(): Map<String, Int> {
+        val raw = prefs.getString(KEY_ARTIST_COUNTS, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key -> put(key, obj.optInt(key, 0)) }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun incrementArtistPlayCount(artist: String) {
+        val clean = artist.trim()
+        if (clean.isBlank() || clean.equals("YouTube", true) || clean.equals("YT Music", true) || clean.equals("Direct URL", true)) return
+        val map = getArtistPlayCounts().toMutableMap()
+        map[clean] = (map[clean] ?: 0) + 1
+        // Keep top 40 artists so prefs stay compact
+        val trimmed = map.entries.sortedByDescending { it.value }.take(40)
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(KEY_ARTIST_COUNTS, obj.toString()).apply()
+    }
+
+    fun getAudioQuality(): AudioQuality =
+        prefs.getString(KEY_AUDIO_QUALITY, null)?.let { name ->
+            AudioQuality.entries.firstOrNull { it.name == name }
+        } ?: AudioQuality.HIGH
+
+    fun setAudioQuality(q: AudioQuality) {
+        prefs.edit().putString(KEY_AUDIO_QUALITY, q.name).apply()
+    }
+
+    fun getVideoQuality(): VideoQuality =
+        prefs.getString(KEY_VIDEO_QUALITY, null)?.let { name ->
+            VideoQuality.entries.firstOrNull { it.name == name }
+        } ?: VideoQuality.P720
+
+    fun setVideoQuality(q: VideoQuality) {
+        prefs.edit().putString(KEY_VIDEO_QUALITY, q.name).apply()
+    }
+
+    fun getRepeatMode(): RepeatMode =
+        prefs.getString(KEY_REPEAT_MODE, null)?.let { name ->
+            RepeatMode.entries.firstOrNull { it.name == name }
+        } ?: RepeatMode.OFF
+
+    fun setRepeatMode(mode: RepeatMode) {
+        prefs.edit().putString(KEY_REPEAT_MODE, mode.name).apply()
+    }
+
+    fun isShuffle(): Boolean = prefs.getBoolean(KEY_SHUFFLE, false)
+
+    fun setShuffle(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHUFFLE, enabled).apply()
+    }
+
+    fun saveLastPlaybackState(
+        track: YuriTrack?,
+        queue: List<YuriTrack>,
+        currentIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+        playerMode: PlayerMode
+    ) {
+        if (track == null) {
+            prefs.edit().remove(KEY_LAST_PLAYBACK).apply()
+            return
+        }
+        // Keep a window of up to 40 tracks around currentIndex so prefs stay fast
+        val windowStart = (currentIndex - 10).coerceAtLeast(0)
+        val windowEnd = (windowStart + 40).coerceAtMost(queue.size)
+        val trimmedQueue = if (queue.isNotEmpty() && windowStart < windowEnd) {
+            queue.subList(windowStart, windowEnd)
+        } else {
+            listOf(track)
+        }
+        val adjustedIdx = (currentIndex - windowStart).coerceIn(0, (trimmedQueue.size - 1).coerceAtLeast(0))
+        val obj = JSONObject().apply {
+            put("track", trackToJson(track))
+            put("queue", tracksToJsonArray(trimmedQueue))
+            put("index", adjustedIdx)
+            put("positionMs", positionMs.coerceAtLeast(0L))
+            put("durationMs", durationMs.coerceAtLeast(0L))
+            put("playerMode", playerMode.name)
+        }
+        prefs.edit().putString(KEY_LAST_PLAYBACK, obj.toString()).apply()
+    }
+
+    fun getLastPlaybackState(): SavedPlaybackState? {
+        val raw = prefs.getString(KEY_LAST_PLAYBACK, null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            val trackObj = obj.optJSONObject("track") ?: return null
+            val track = jsonToTrack(trackObj) ?: return null
+            val queue = jsonArrayToTracks(obj.optJSONArray("queue")).ifEmpty { listOf(track) }
+            val rawIdx = obj.optInt("index", 0).coerceIn(0, queue.lastIndex)
+            val resolvedIdx = if (queue.getOrNull(rawIdx)?.id == track.id) rawIdx
+            else queue.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
+            val mode = PlayerMode.entries.firstOrNull { it.name == obj.optString("playerMode") }
+                ?: if (track.isVideo) PlayerMode.VIDEO else PlayerMode.AUDIO
+            SavedPlaybackState(
+                track = track,
+                queue = queue,
+                currentIndex = resolvedIdx,
+                positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
+                durationMs = obj.optLong("durationMs", track.durationSeconds * 1000L).coerceAtLeast(0L),
+                playerMode = mode
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     // --- Generic boolean settings (playback / display toggles) ---
     fun getFlag(key: String, default: Boolean): Boolean = prefs.getBoolean("flag_$key", default)
 
     fun setFlag(key: String, value: Boolean) {
         prefs.edit().putBoolean("flag_$key", value).apply()
+    }
+
+    fun getPrefString(key: String): String? = prefs.getString("str_$key", null)
+
+    fun setPrefString(key: String, value: String?) {
+        prefs.edit().apply {
+            if (value == null) remove("str_$key") else putString("str_$key", value)
+        }.apply()
     }
 
     fun getPlaylists(): List<YuriPlaylist> {
@@ -242,7 +408,9 @@ class LocalLibraryStore(context: Context) {
                         subtitle = obj.optString("subtitle"),
                         thumbnailUrl = obj.optString("thumbnailUrl"),
                         tracks = jsonArrayToTracks(obj.optJSONArray("tracks")),
-                        isLocal = true
+                        isLocal = true,
+                        isPinned = obj.optBoolean("isPinned", false),
+                        updatedAt = obj.optLong("updatedAt", 0L)
                     )
                 )
             }
@@ -261,8 +429,55 @@ class LocalLibraryStore(context: Context) {
                 id = id,
                 browseId = id,
                 title = title.trim().ifBlank { "My playlist" },
-                subtitle = subtitle,
-                isLocal = true
+                subtitle = subtitle.trim().ifBlank { "Playlist" },
+                isLocal = true,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        savePlaylists(current)
+        return current
+    }
+
+    fun createPlaylistWithTracks(title: String, subtitle: String, tracks: List<YuriTrack>): List<YuriPlaylist> {
+        val current = getPlaylists().toMutableList()
+        val id = "local_${System.currentTimeMillis()}"
+        current.add(
+            0,
+            YuriPlaylist(
+                id = id,
+                browseId = id,
+                title = title.trim().ifBlank { "Smart Mix" },
+                subtitle = subtitle.trim().ifBlank { "Playlist" },
+                thumbnailUrl = tracks.firstOrNull()?.highResThumbnail.orEmpty(),
+                tracks = tracks.distinctBy { it.id },
+                isLocal = true,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        savePlaylists(current)
+        return current
+    }
+
+    fun togglePinPlaylist(playlistId: String): List<YuriPlaylist> {
+        val current = getPlaylists().map { pl ->
+            if (pl.id == playlistId) pl.copy(isPinned = !pl.isPinned) else pl
+        }
+        savePlaylists(current)
+        return current
+    }
+
+    fun duplicatePlaylist(playlistId: String): List<YuriPlaylist> {
+        val current = getPlaylists().toMutableList()
+        val source = current.find { it.id == playlistId } ?: return current
+        val newId = "local_${System.currentTimeMillis()}"
+        current.add(
+            0,
+            source.copy(
+                id = newId,
+                browseId = newId,
+                title = "${source.title} (Copy)",
+                isPinned = false,
+                updatedAt = System.currentTimeMillis()
             )
         )
         savePlaylists(current)
@@ -276,12 +491,21 @@ class LocalLibraryStore(context: Context) {
     }
 
     fun addTrackToPlaylist(playlistId: String, track: YuriTrack): List<YuriPlaylist> {
+        return addTracksToPlaylist(playlistId, listOf(track))
+    }
+
+    fun addTracksToPlaylist(playlistId: String, tracksToAdd: List<YuriTrack>): List<YuriPlaylist> {
+        if (tracksToAdd.isEmpty()) return getPlaylists()
+        val now = System.currentTimeMillis()
         val current = getPlaylists().map { pl ->
             if (pl.id == playlistId) {
-                val updatedTracks = (listOf(track) + pl.tracks.filterNot { it.id == track.id })
+                val existingIds = pl.tracks.map { it.id }.toSet()
+                val fresh = tracksToAdd.filter { it.id !in existingIds }
+                val updatedTracks = pl.tracks + fresh
                 pl.copy(
                     tracks = updatedTracks,
-                    thumbnailUrl = pl.thumbnailUrl.ifBlank { track.highResThumbnail }
+                    thumbnailUrl = pl.thumbnailUrl.ifBlank { updatedTracks.firstOrNull()?.highResThumbnail.orEmpty() },
+                    updatedAt = now
                 )
             } else pl
         }
@@ -292,7 +516,10 @@ class LocalLibraryStore(context: Context) {
     fun removeTrackFromPlaylist(playlistId: String, trackId: String): List<YuriPlaylist> {
         val current = getPlaylists().map { pl ->
             if (pl.id == playlistId) {
-                pl.copy(tracks = pl.tracks.filterNot { it.id == trackId })
+                pl.copy(
+                    tracks = pl.tracks.filterNot { it.id == trackId },
+                    updatedAt = System.currentTimeMillis()
+                )
             } else pl
         }
         savePlaylists(current)
@@ -308,6 +535,8 @@ class LocalLibraryStore(context: Context) {
                 put("subtitle", pl.subtitle)
                 put("thumbnailUrl", pl.thumbnailUrl)
                 put("tracks", tracksToJsonArray(pl.tracks))
+                put("isPinned", pl.isPinned)
+                put("updatedAt", pl.updatedAt)
             })
         }
         prefs.edit().putString(KEY_PLAYLISTS, arr.toString()).apply()
@@ -326,21 +555,46 @@ class LocalLibraryStore(context: Context) {
         prefs.edit().putString(key, tracksToJsonArray(tracks).toString()).apply()
     }
 
+    private fun trackToJson(t: YuriTrack): JSONObject = JSONObject().apply {
+        put("id", t.id)
+        put("title", t.title)
+        put("artist", t.artist)
+        put("artistBrowseId", t.artistBrowseId ?: "")
+        put("album", t.album)
+        put("durationText", t.durationText)
+        put("durationSeconds", t.durationSeconds)
+        put("thumbnailUrl", t.thumbnailUrl)
+        put("isVideo", t.isVideo)
+        put("isGeneralVideo", t.isGeneralVideo)
+        put("viewCountText", t.viewCountText)
+        put("playlistId", t.playlistId ?: "")
+        put("params", t.params ?: "")
+    }
+
+    private fun jsonToTrack(obj: JSONObject?): YuriTrack? {
+        if (obj == null) return null
+        val id = obj.optString("id")
+        if (id.isBlank()) return null
+        return YuriTrack(
+            id = id,
+            title = obj.optString("title"),
+            artist = obj.optString("artist"),
+            artistBrowseId = obj.optString("artistBrowseId").takeIf { it.isNotBlank() },
+            album = obj.optString("album"),
+            durationText = obj.optString("durationText"),
+            durationSeconds = obj.optLong("durationSeconds"),
+            thumbnailUrl = obj.optString("thumbnailUrl"),
+            isVideo = obj.optBoolean("isVideo"),
+            isGeneralVideo = obj.optBoolean("isGeneralVideo", false),
+            viewCountText = obj.optString("viewCountText"),
+            playlistId = obj.optString("playlistId").takeIf { it.isNotBlank() },
+            params = obj.optString("params").takeIf { it.isNotBlank() }
+        )
+    }
+
     private fun tracksToJsonArray(tracks: List<YuriTrack>): JSONArray {
         val arr = JSONArray()
-        tracks.forEach { t ->
-            arr.put(JSONObject().apply {
-                put("id", t.id)
-                put("title", t.title)
-                put("artist", t.artist)
-                put("album", t.album)
-                put("durationText", t.durationText)
-                put("durationSeconds", t.durationSeconds)
-                put("thumbnailUrl", t.thumbnailUrl)
-                put("isVideo", t.isVideo)
-                put("playlistId", t.playlistId ?: "")
-            })
-        }
+        tracks.forEach { t -> arr.put(trackToJson(t)) }
         return arr
     }
 
@@ -348,20 +602,7 @@ class LocalLibraryStore(context: Context) {
         if (arr == null) return emptyList()
         val list = mutableListOf<YuriTrack>()
         for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            list.add(
-                YuriTrack(
-                    id = obj.optString("id"),
-                    title = obj.optString("title"),
-                    artist = obj.optString("artist"),
-                    album = obj.optString("album"),
-                    durationText = obj.optString("durationText"),
-                    durationSeconds = obj.optLong("durationSeconds"),
-                    thumbnailUrl = obj.optString("thumbnailUrl"),
-                    isVideo = obj.optBoolean("isVideo"),
-                    playlistId = obj.optString("playlistId").takeIf { it.isNotBlank() }
-                )
-            )
+            jsonToTrack(arr.optJSONObject(i))?.let { list.add(it) }
         }
         return list
     }
@@ -386,6 +627,9 @@ class LocalLibraryStore(context: Context) {
     companion object {
         private const val KEY_LIKED = "liked_tracks"
         private const val KEY_HISTORY = "history_tracks"
+        private const val KEY_VIDEO_HISTORY = "video_history_tracks"
+        private const val KEY_RECENT_URLS = "recent_urls"
+        private const val KEY_ARTIST_COUNTS = "artist_play_counts"
         private const val KEY_PLAYLISTS = "local_playlists"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
@@ -396,5 +640,10 @@ class LocalLibraryStore(context: Context) {
         private const val KEY_ACCENT_COLOR = "accent_color_argb"
         private const val KEY_STATIC_COVER = "player_static_cover"
         private const val KEY_DAILY_MIX_DISMISSED_DAY = "daily_mix_dismissed_day"
+        private const val KEY_LAST_PLAYBACK = "last_playback_state"
+        private const val KEY_AUDIO_QUALITY = "audio_quality"
+        private const val KEY_VIDEO_QUALITY = "video_quality"
+        private const val KEY_REPEAT_MODE = "repeat_mode"
+        private const val KEY_SHUFFLE = "shuffle_enabled"
     }
 }

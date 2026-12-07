@@ -37,19 +37,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.text.TextStyle
 import kotlinx.coroutines.delay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +55,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +65,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -87,8 +82,13 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -132,7 +132,6 @@ import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.blur
@@ -141,6 +140,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -152,6 +152,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.yurimusic.R
 import com.yurimusic.data.api.LyricsDisplayMode
 import com.yurimusic.data.api.LyricsTranslator
 import com.yurimusic.data.api.TargetLanguage
@@ -160,7 +161,9 @@ import com.yurimusic.data.model.EqualizerPreset
 import com.yurimusic.data.model.LyricLine
 import com.yurimusic.data.model.PlayerMode
 import com.yurimusic.data.model.RepeatMode
+import com.yurimusic.data.model.SubtitleCue
 import com.yurimusic.data.model.VideoQuality
+import com.yurimusic.data.model.VideoSubtitleTrack
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.components.BrutalistBox
 import com.yurimusic.ui.components.BrutalistChip
@@ -214,6 +217,11 @@ fun FullPlayerSheet(
     syncedLyrics: List<LyricLine>,
     lyricsText: String?,
     isLyricsLoading: Boolean,
+    videoSubtitles: List<VideoSubtitleTrack> = emptyList(),
+    selectedSubtitleTrack: VideoSubtitleTrack? = null,
+    subtitleCues: List<SubtitleCue> = emptyList(),
+    isSubtitlesLoading: Boolean = false,
+    onSelectSubtitleTrack: (VideoSubtitleTrack?) -> Unit = {},
     isLiked: Boolean,
     exoPlayer: ExoPlayer?,
     onCollapse: () -> Unit,
@@ -243,7 +251,12 @@ fun FullPlayerSheet(
     keepScreenOn: Boolean = false,
     onOpenDevices: () -> Unit = {},
     outputName: String = "",
-    openQueueSignal: Int = 0
+    openQueueSignal: Int = 0,
+    onShuffleQueue: () -> Unit = {},
+    onClearQueue: () -> Unit = {},
+    allowVideoSwitch: Boolean = false,
+    playSourceLabel: String = "PLAYING FROM QUEUE",
+    playSourceSubtitle: String = ""
 ) {
     val hostView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(keepScreenOn) {
@@ -256,13 +269,22 @@ fun FullPlayerSheet(
         if (openQueueSignal > 0) activePanel = PlayerPanelTab.QUEUE
     }
     var showTopMenu by remember { mutableStateOf(false) }
+    var showSubtitlePicker by remember { mutableStateOf(false) }
     var activePopup by remember { mutableStateOf(PlayerPopupType.NONE) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
     val p = LocalYuriPalette.current
     val context = LocalContext.current
+    val activeSubtitleCue = remember(subtitleCues, positionMs, selectedSubtitleTrack) {
+        if (selectedSubtitleTrack == null || subtitleCues.isEmpty()) null
+        else findActiveSubtitleCue(subtitleCues, positionMs)
+    }
 
     fun shareCurrentTrack() {
-        val shareUrl = "https://music.youtube.com/watch?v=${track.id}"
+        val shareUrl = when {
+            track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
+            track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
+            else -> "https://music.youtube.com/watch?v=${track.id}"
+        }
         val text = "🎵 *${track.title}* — ${track.artist}\nListen on YuriMusic:\n$shareUrl"
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -307,21 +329,59 @@ fun FullPlayerSheet(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            IconButton(
-                onClick = { isVideoFullscreen = false },
+            activeSubtitleCue?.let { cue ->
+                SubtitleOverlay(
+                    text = cue.text,
+                    isFullscreen = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 24.dp, vertical = 28.dp)
+                )
+            }
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(14.dp)
-                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                    .border(1.5.dp, p.accent, RoundedCornerShape(8.dp))
+                    .displayCutoutPadding()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.FullscreenExit,
-                    contentDescription = "Exit Fullscreen",
-                    tint = Color.White
-                )
+                if (videoSubtitles.isNotEmpty()) {
+                    SubtitleTogglePill(
+                        selectedTrack = selectedSubtitleTrack,
+                        isLoading = isSubtitlesLoading,
+                        accentColor = p.accent,
+                        onClick = { showSubtitlePicker = true }
+                    )
+                }
+                IconButton(
+                    onClick = { isVideoFullscreen = false },
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .border(1.5.dp, p.accent, RoundedCornerShape(8.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FullscreenExit,
+                        contentDescription = "Exit Fullscreen",
+                        tint = Color.White
+                    )
+                }
             }
+        }
+        if (showSubtitlePicker) {
+            SubtitlePickerDialog(
+                tracks = videoSubtitles,
+                selectedTrack = selectedSubtitleTrack,
+                isLoading = isSubtitlesLoading,
+                onSelect = {
+                    onSelectSubtitleTrack(it)
+                    showSubtitlePicker = false
+                },
+                onDismiss = { showSubtitlePicker = false }
+            )
         }
         return
     }
@@ -335,8 +395,13 @@ fun FullPlayerSheet(
     // Spotify's main button is white with a dark icon (dark theme) / black on light theme
     val playBg = if (p.isLight) Color(0xFF111111) else Color.White
     val playFg = if (p.isLight) Color.White else Color.Black
-    val activeLyricIdx = remember(syncedLyrics, positionMs) {
-        if (syncedLyrics.isEmpty()) -1 else syncedLyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+    val syncPos = remember(syncedLyrics, subtitleCues, track.isGeneralVideo, positionMs) {
+        computeSyncPosition(
+            syncedLyrics = syncedLyrics,
+            subtitleCues = subtitleCues,
+            isGeneralVideo = track.isGeneralVideo,
+            positionMs = positionMs
+        )
     }
 
     BoxWithConstraints(
@@ -345,11 +410,15 @@ fun FullPlayerSheet(
             .background(p.background)
     ) {
         val pageHeight = maxHeight
+        val pageWidth = maxWidth
+        val isLargeScreen = maxWidth >= 600.dp
+        val isLandscapeWide = maxWidth >= 560.dp && maxWidth > maxHeight
+        val isCompactHeight = maxHeight < 500.dp
         val navBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
             .asPaddingValues().calculateBottomPadding()
         // Spotify: the player is a bit shorter than the screen, so the top of the lyrics
         // card peeks in below the controls and invites you to scroll down.
-        val lyricsPeek = 56.dp
+        val lyricsPeek = if (isCompactHeight) 0.dp else if (isLandscapeWide) 32.dp else 56.dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -361,19 +430,282 @@ fun FullPlayerSheet(
                     )
                 )
         )
+        // Protective dark scrim on dark themes so bright album art never washes out white controls/text
+        if (!p.isLight) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.20f),
+                            0.65f to Color.Black.copy(alpha = 0.36f),
+                            1f to p.background.copy(alpha = 0.85f)
+                        )
+                    )
+            )
+        }
+
+        val artworkOrVideoContent: @Composable (Modifier) -> Unit = { boxMod ->
+            BoxWithConstraints(
+                modifier = boxMod,
+                contentAlignment = Alignment.Center
+            ) {
+                val squareSide = minOf(maxWidth, maxHeight).coerceAtMost(460.dp)
+                val videoWidth = minOf(maxWidth, maxHeight * (16f / 9f))
+                if (playerMode == PlayerMode.VIDEO && exoPlayer != null) {
+                    var seekOverlayText by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(seekOverlayText) {
+                        if (seekOverlayText != null) {
+                            delay(750)
+                            seekOverlayText = null
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(videoWidth)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black)
+                            .pointerInput(positionMs, durationMs) {
+                                detectTapGestures(
+                                    onDoubleTap = { offset ->
+                                        val forward = offset.x > size.width / 2f
+                                        val delta = if (forward) 10_000L else -10_000L
+                                        val target = (positionMs + delta).coerceIn(0L, durationMs.coerceAtLeast(1L))
+                                        onSeek(target)
+                                        seekOverlayText = if (forward) "+10s ▶▶" else "◀◀ -10s"
+                                    }
+                                )
+                            }
+                    ) {
+                        AndroidView(
+                            factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer; useController = false } },
+                            update = { view -> if (view.player !== exoPlayer) view.player = exoPlayer },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Text(
+                            text = videoQuality.label.substringBefore(" "),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .clickable { activePopup = PlayerPopupType.MODES_QUALITY }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                        if (videoSubtitles.isNotEmpty()) {
+                            SubtitleTogglePill(
+                                selectedTrack = selectedSubtitleTrack,
+                                isLoading = isSubtitlesLoading,
+                                accentColor = p.accent,
+                                onClick = { showSubtitlePicker = true },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                            )
+                        }
+                        activeSubtitleCue?.let { cue ->
+                            SubtitleOverlay(
+                                text = cue.text,
+                                isFullscreen = false,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(start = 10.dp, end = 48.dp, bottom = 8.dp)
+                            )
+                        }
+                        seekOverlayText?.let { msg ->
+                            Text(
+                                text = msg,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { isVideoFullscreen = true },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .size(34.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        ) {
+                            Icon(Icons.Default.Fullscreen, "Fullscreen video", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                } else if (useStaticCover) {
+                    AsyncImage(
+                        model = track.highResThumbnail,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(squareSide)
+                            .shadow(16.dp, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.surfaceElevated)
+                    )
+                } else {
+                    SpinningVinyl3D(
+                        artworkUrl = track.highResThumbnail,
+                        isPlaying = isPlaying,
+                        modifier = Modifier.size(squareSide)
+                    )
+                }
+            }
+        }
+
+        val trackControlsContent: @Composable (Modifier) -> Unit = { colMod ->
+            Column(modifier = colMod, verticalArrangement = Arrangement.Center) {
+                // ---------- Title / artist / like ----------
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            track.title,
+                            color = p.ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isCompactHeight) 19.sp else if (isLandscapeWide) 24.sp else 22.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = track.artist,
+                            color = p.ink.copy(alpha = 0.75f),
+                            fontSize = if (isCompactHeight) 13.sp else 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { onOpenArtist(track.artist) }
+                        )
+                    }
+                    // Spotify: ⊕ to save, green ✓ when saved
+                    IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            painter = painterResource(if (isLiked) R.drawable.ic_sp_check_circle else R.drawable.ic_sp_plus_circle),
+                            contentDescription = if (isLiked) "Remove from Liked Songs" else "Save to Liked Songs",
+                            tint = if (isLiked) p.accent else p.ink,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else if (isLandscapeWide) 18.dp else 14.dp))
+
+                // ---------- Thin Spotify seek bar ----------
+                SpotifySeekBar(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    onSeek = onSeek,
+                    color = p.ink
+                )
+
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
+
+                // ---------- Transport ----------
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ToggleIconRes(R.drawable.ic_sp_shuffle, "Shuffle", isShuffle, onToggleShuffle)
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(if (isCompactHeight) 44.dp else 56.dp)) {
+                        Icon(painterResource(R.drawable.ic_sp_skip_back), "Previous", tint = p.ink, modifier = Modifier.size(if (isCompactHeight) 28.dp else 34.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCompactHeight) 52.dp else 64.dp)
+                            .clip(CircleShape)
+                            .background(playBg)
+                            .clickable { onTogglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isBuffering) {
+                            CircularProgressIndicator(color = playFg, modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+                        } else {
+                            Icon(
+                                painter = painterResource(if (isPlaying) R.drawable.ic_sp_pause else R.drawable.ic_sp_play),
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = playFg,
+                                modifier = Modifier.size(if (isCompactHeight) 24.dp else 28.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(if (isCompactHeight) 44.dp else 56.dp)) {
+                        Icon(painterResource(R.drawable.ic_sp_skip_next), "Next", tint = p.ink, modifier = Modifier.size(if (isCompactHeight) 28.dp else 34.dp))
+                    }
+                    ToggleIconRes(
+                        if (repeatMode == RepeatMode.ONE) R.drawable.ic_sp_repeat_one else R.drawable.ic_sp_repeat,
+                        "Repeat",
+                        repeatMode != RepeatMode.OFF,
+                        onCycleRepeat
+                    )
+                }
+
+                // ---------- Bottom row: device · share · lyrics · queue ----------
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (isCompactHeight) 0.dp else 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val external = outputName.isNotBlank() && outputName != "This phone"
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onOpenDevices() }
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(painterResource(R.drawable.ic_sp_devices), "Connect to a device", tint = if (external) p.accent else p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                        if (external) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(outputName, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(onClick = { activePanel = PlayerPanelTab.LYRICS }) {
+                        Icon(
+                            imageVector = if (track.isGeneralVideo) Icons.Default.ClosedCaption else Icons.Default.Lyrics,
+                            contentDescription = if (track.isGeneralVideo) "Subtitles" else "Lyrics",
+                            tint = if (track.isGeneralVideo && selectedSubtitleTrack != null) p.accent else p.ink.copy(alpha = 0.8f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = { shareCurrentTrack() }) {
+                        Icon(painterResource(R.drawable.ic_sp_share), "Share", tint = p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = { activePanel = PlayerPanelTab.QUEUE }) {
+                        Icon(painterResource(R.drawable.ic_sp_queue), "Queue", tint = p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // ================= Page 1: the player itself (exactly one screen tall) =================
+            // ================= Page 1: the player itself (portrait or side-by-side landscape) =================
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(pageHeight - lyricsPeek - navBottom)
+                    .then(if (isLargeScreen && !isLandscapeWide) Modifier.widthIn(max = 560.dp) else Modifier)
+                    .height((pageHeight - lyricsPeek - navBottom).coerceAtLeast(if (isCompactHeight) 360.dp else 420.dp))
                     .statusBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 6.dp)
+                    .displayCutoutPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                    .padding(
+                        horizontal = if (isLandscapeWide) 28.dp else 22.dp,
+                        vertical = if (isCompactHeight) 2.dp else 6.dp
+                    )
             ) {
                 // ---------- Top bar: ⌄  PLAYING FROM …  ⋮ ----------
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -382,14 +714,16 @@ fun FullPlayerSheet(
                     }
                     Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (isBuffering) "LOADING…" else "PLAYING FROM QUEUE",
-                            color = p.ink.copy(alpha = 0.75f),
+                            text = if (isBuffering) "LOADING…" else playSourceLabel,
+                            color = p.ink.copy(alpha = 0.78f),
                             fontSize = 10.sp,
                             letterSpacing = 1.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = track.artist,
+                            text = playSourceSubtitle.ifBlank { track.artist },
                             color = p.ink,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -430,6 +764,26 @@ fun FullPlayerSheet(
                                 leadingIcon = { Icon(Icons.Default.GraphicEq, null, tint = p.muted) },
                                 onClick = { showTopMenu = false; activePopup = PlayerPopupType.MIXER }
                             )
+                            if (videoSubtitles.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Subtitles (${selectedSubtitleTrack?.label ?: "Off"})",
+                                            color = p.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.ClosedCaption,
+                                            null,
+                                            tint = if (selectedSubtitleTrack != null) p.accent else p.muted
+                                        )
+                                    },
+                                    onClick = { showTopMenu = false; showSubtitlePicker = true }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Share", color = p.ink) },
                                 leadingIcon = { Icon(Icons.Default.Share, null, tint = p.muted) },
@@ -439,8 +793,8 @@ fun FullPlayerSheet(
                     }
                 }
 
-                // ---------- Song / Video switch (only when a video exists) ----------
-                if (hasVideoAvailable) {
+                // ---------- Song / Video switch (only when video mode is enabled & available) ----------
+                if (allowVideoSwitch && hasVideoAvailable) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
@@ -466,281 +820,213 @@ fun FullPlayerSheet(
                     }
                 }
 
-                // ---------- Artwork / video ----------
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (playerMode == PlayerMode.VIDEO && exoPlayer != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black)
-                        ) {
-                            AndroidView(
-                                factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer; useController = false } },
-                                update = { view -> if (view.player !== exoPlayer) view.player = exoPlayer },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            IconButton(
-                                onClick = { isVideoFullscreen = true },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                                    .size(34.dp)
-                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                            ) {
-                                Icon(Icons.Default.Fullscreen, "Fullscreen video", tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    } else if (useStaticCover) {
-                        AsyncImage(
-                            model = track.highResThumbnail,
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                // Spotify: full content width, square, same size playing or paused
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .shadow(16.dp, RoundedCornerShape(6.dp))
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(p.surfaceElevated)
-                        )
-                    } else {
-                        SpinningVinyl3D(
-                            artworkUrl = track.highResThumbnail,
-                            isPlaying = isPlaying,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                        )
+                // Active Sleep timer / Speed / A-B loop indicator pill
+                val hasActiveModePill = sleepTimerMinutes != null || sleepEndOfTrack ||
+                    playbackSpeed != 1.0f || (abLoopStartMs != null && abLoopEndMs != null)
+                if (hasActiveModePill) {
+                    val statusParts = buildList {
+                        if (sleepTimerMinutes != null) add("Sleep ${sleepTimerMinutes}m")
+                        else if (sleepEndOfTrack) add("Sleep at end")
+                        if (playbackSpeed != 1.0f) add("${playbackSpeed}x")
+                        if (abLoopStartMs != null && abLoopEndMs != null) add("A-B Loop")
                     }
-                }
-
-                // ---------- Title / artist / like ----------
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(track.title, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = track.artist,
-                            color = p.ink.copy(alpha = 0.7f),
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { onOpenArtist(track.artist) }
-                        )
-                    }
-                    // Spotify: ⊕ to save, green ✓ when saved
-                    Box(
+                    Text(
+                        text = statusParts.joinToString(" • "),
+                        color = p.onAccent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .then(
-                                if (isLiked) Modifier.background(p.accent)
-                                else Modifier.border(1.8.dp, p.ink.copy(alpha = 0.8f), CircleShape)
-                            )
-                            .clickable { onToggleLike() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.Check else Icons.Default.Add,
-                            contentDescription = if (isLiked) "Remove from Liked Songs" else "Save to Liked Songs",
-                            tint = if (isLiked) p.onAccent else p.ink,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // ---------- Thin Spotify seek bar ----------
-                SpotifySeekBar(
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    onSeek = onSeek,
-                    color = p.ink
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // ---------- Transport ----------
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ToggleIcon(Icons.Default.Shuffle, "Shuffle", isShuffle, onToggleShuffle)
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Default.SkipPrevious, "Previous", tint = p.ink, modifier = Modifier.size(40.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(66.dp)
-                            .clip(CircleShape)
-                            .background(playBg)
-                            .clickable { onTogglePlayPause() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isBuffering) {
-                            CircularProgressIndicator(color = playFg, modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
-                        } else {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = playFg,
-                                modifier = Modifier.size(38.dp)
-                            )
-                        }
-                    }
-                    IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Default.SkipNext, "Next", tint = p.ink, modifier = Modifier.size(40.dp))
-                    }
-                    ToggleIcon(
-                        if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        "Repeat",
-                        repeatMode != RepeatMode.OFF,
-                        onCycleRepeat
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(p.accent.copy(alpha = 0.9f))
+                            .clickable { activePopup = PlayerPopupType.MODES_QUALITY }
+                            .padding(horizontal = 12.dp, vertical = 3.dp)
                     )
                 }
 
-                // ---------- Bottom row: device · share · queue (icons only, like Spotify) ----------
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val external = outputName.isNotBlank() && outputName != "This phone"
+                if (isLandscapeWide) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onOpenDevices() }
-                            .padding(8.dp),
+                            .align(Alignment.CenterHorizontally)
+                            .widthIn(max = 1120.dp)
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(vertical = if (isCompactHeight) 4.dp else 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Speaker, "Connect to a device", tint = if (external) p.accent else p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
-                        if (external) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(outputName, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+                        artworkOrVideoContent(
+                            Modifier
+                                .weight(0.95f)
+                                .fillMaxHeight()
+                        )
+                        Box(
+                            modifier = Modifier.weight(1.05f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            trackControlsContent(
+                                Modifier
+                                    .widthIn(max = 520.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (p.isLight) Color.White.copy(alpha = 0.55f)
+                                        else Color.Black.copy(alpha = 0.36f)
+                                    )
+                                    .padding(
+                                        horizontal = 20.dp,
+                                        vertical = if (isCompactHeight) 10.dp else 16.dp
+                                    )
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    IconButton(onClick = { shareCurrentTrack() }) {
-                        Icon(Icons.Default.Share, "Share", tint = p.ink.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = { activePanel = PlayerPanelTab.QUEUE }) {
-                        Icon(Icons.Default.QueueMusic, "Queue", tint = p.ink.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
-                    }
+                } else {
+                    artworkOrVideoContent(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(vertical = 14.dp)
+                    )
+                    trackControlsContent(Modifier.fillMaxWidth())
                 }
             }
 
             // ================= Below the fold: Spotify cards =================
+            val upNext = queue.drop(currentIndex + 1).take(3)
+            val useTwoColCards = isLandscapeWide && pageWidth >= 840.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
+                    .then(
+                        when {
+                            useTwoColCards -> Modifier.widthIn(max = 1120.dp)
+                            isLargeScreen -> Modifier.widthIn(max = 760.dp)
+                            else -> Modifier
+                        }
+                    )
+                    .displayCutoutPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                    .padding(horizontal = if (isLargeScreen) 24.dp else 14.dp)
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // ---- Lyrics card (Spotify): live, follows the song ----
-                SpotifyLyricsCard(
-                    syncedLyrics = syncedLyrics,
-                    plainLyrics = lyricsText,
-                    activeIdx = activeLyricIdx,
-                    isLoading = isLyricsLoading,
-                    cardColor = artColor,
-                    onOpen = { activePanel = PlayerPanelTab.LYRICS },
-                    onSeek = onSeek
-                )
-
-                // ---- Up next card ----
-                val upNext = queue.drop(currentIndex + 1).take(3)
-                if (upNext.isNotEmpty()) {
+                val lyricsCardBlock: @Composable () -> Unit = {
+                    SpotifyLyricsCard(
+                        syncedLyrics = syncedLyrics,
+                        plainLyrics = lyricsText,
+                        syncPos = syncPos,
+                        isLoading = isLyricsLoading || (track.isGeneralVideo && isSubtitlesLoading),
+                        isGeneralVideo = track.isGeneralVideo,
+                        cardColor = artColor,
+                        isLight = p.isLight,
+                        onOpen = { activePanel = PlayerPanelTab.LYRICS },
+                        onSeek = onSeek
+                    )
+                }
+                val upNextCardBlock: @Composable () -> Unit = {
+                    if (upNext.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.surfaceElevated)
+                                .padding(vertical = 12.dp)
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Next in queue", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    "Open queue",
+                                    color = p.ink,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .border(1.dp, p.muted, RoundedCornerShape(50))
+                                        .clickable { activePanel = PlayerPanelTab.QUEUE }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            upNext.forEachIndexed { i, t ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onPlayQueueIndex(currentIndex + 1 + i) }
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(model = t.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)))
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(t.title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(t.artist, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val artistCardBlock: @Composable () -> Unit = {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.surfaceElevated)
-                            .padding(vertical = 12.dp)
+                            .clickable { onOpenArtist(track.artist) }
                     ) {
-                        Row(modifier = Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Next in queue", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Box(modifier = Modifier.fillMaxWidth().height(170.dp)) {
+                            AsyncImage(
+                                model = track.highResThumbnail,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))))
                             Text(
-                                "Open queue",
+                                "About the artist",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(track.artist, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "View artist",
                                 color = p.ink,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.sp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .border(1.dp, p.muted, RoundedCornerShape(50))
-                                    .clickable { activePanel = PlayerPanelTab.QUEUE }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
                             )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        upNext.forEachIndexed { i, t ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onPlayQueueIndex(currentIndex + 1 + i) }
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AsyncImage(model = t.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)))
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(t.title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(t.artist, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
                         }
                     }
                 }
 
-                // ---- About the artist card ----
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(p.surfaceElevated)
-                        .clickable { onOpenArtist(track.artist) }
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth().height(170.dp)) {
-                        AsyncImage(
-                            model = track.highResThumbnail,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))))
-                        Text(
-                            "About the artist",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                if (useTwoColCards) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(modifier = Modifier.weight(1.05f)) { lyricsCardBlock() }
+                        Column(
+                            modifier = Modifier.weight(0.95f),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            upNextCardBlock()
+                            artistCardBlock()
+                        }
                     }
-                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(track.artist, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "View artist",
-                            color = p.ink,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .border(1.dp, p.muted, RoundedCornerShape(50))
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
-                        )
-                    }
+                } else {
+                    lyricsCardBlock()
+                    upNextCardBlock()
+                    artistCardBlock()
                 }
             }
         }
@@ -753,32 +1039,45 @@ fun FullPlayerSheet(
         ) {
             val isLyrics = activePanel == PlayerPanelTab.LYRICS
             androidx.activity.compose.BackHandler { activePanel = PlayerPanelTab.NONE }
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(if (isLyrics) artColor else p.background)
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .displayCutoutPadding(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                val onBg = if (isLyrics) Color.White else p.ink
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isLargeScreen) Modifier.widthIn(max = 820.dp) else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    val onBg = if (isLyrics && !p.isLight) Color.White else p.ink
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { activePanel = PlayerPanelTab.NONE }) {
                         Icon(Icons.Default.KeyboardArrowDown, "Close", tint = onBg, modifier = Modifier.size(30.dp))
                     }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(track.title, color = onBg, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artist, color = onBg.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (isLyrics) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(track.title, color = onBg, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, color = onBg.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(48.dp))
+                    } else {
+                        Text("Queue", color = onBg, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
                     }
-                    Spacer(Modifier.width(48.dp))
                 }
                 Box(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
                     if (isLyrics) {
                         LyricsPanel(
                             syncedLyrics = syncedLyrics,
+                            subtitleCues = subtitleCues,
                             plainLyrics = lyricsText,
                             positionMs = positionMs,
-                            isLoading = isLyricsLoading,
+                            isLoading = isLyricsLoading || (track.isGeneralVideo && isSubtitlesLoading),
+                            isGeneralVideo = track.isGeneralVideo,
                             onSeek = onSeek,
                             bgColor = artColor
                         )
@@ -786,35 +1085,58 @@ fun FullPlayerSheet(
                         QueuePanel(
                             queue = queue,
                             currentIndex = currentIndex,
+                            sourceSubtitle = playSourceSubtitle.ifBlank { track.artist },
                             isAutoplay = isAutoplay,
                             onToggleAutoplay = onToggleAutoplay,
                             onSelectIndex = onPlayQueueIndex,
-                            onRemoveIndex = onRemoveFromQueue
+                            onRemoveIndex = onRemoveFromQueue,
+                            onShuffleQueue = onShuffleQueue,
+                            onClearQueue = onClearQueue
                         )
                     }
                 }
-                // Seek bar + play/pause stay available, as in Spotify's lyrics view
+                // Seek bar + transport controls stay available, matching Spotify
                 SpotifySeekBar(positionMs = positionMs, durationMs = durationMs, onSeek = onSeek, color = onBg)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = if (isLyrics) Arrangement.Center else Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onPrevious) { Icon(Icons.Default.SkipPrevious, "Previous", tint = onBg, modifier = Modifier.size(32.dp)) }
-                    Spacer(Modifier.width(18.dp))
+                    if (!isLyrics) {
+                        ToggleIconRes(R.drawable.ic_sp_shuffle, "Shuffle", isShuffle, onToggleShuffle)
+                    }
+                    IconButton(onClick = onPrevious) {
+                        Icon(painterResource(R.drawable.ic_sp_skip_back), "Previous", tint = onBg, modifier = Modifier.size(32.dp))
+                    }
+                    if (isLyrics) Spacer(Modifier.width(18.dp))
                     Box(
-                        modifier = Modifier.size(56.dp).clip(CircleShape).background(if (isLyrics) Color.White else playBg).clickable { onTogglePlayPause() },
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(if (isLyrics) Color.White else playBg)
+                            .clickable { onTogglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            if (isPlaying) "Pause" else "Play",
+                            painter = painterResource(if (isPlaying) R.drawable.ic_sp_pause else R.drawable.ic_sp_play),
+                            contentDescription = if (isPlaying) "Pause" else "Play",
                             tint = if (isLyrics) Color.Black else playFg,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
-                    Spacer(Modifier.width(18.dp))
-                    IconButton(onClick = onNext) { Icon(Icons.Default.SkipNext, "Next", tint = onBg, modifier = Modifier.size(32.dp)) }
+                    if (isLyrics) Spacer(Modifier.width(18.dp))
+                    IconButton(onClick = onNext) {
+                        Icon(painterResource(R.drawable.ic_sp_skip_next), "Next", tint = onBg, modifier = Modifier.size(32.dp))
+                    }
+                    if (!isLyrics) {
+                        ToggleIconRes(
+                            if (repeatMode == RepeatMode.ONE) R.drawable.ic_sp_repeat_one else R.drawable.ic_sp_repeat,
+                            "Repeat",
+                            repeatMode != RepeatMode.OFF,
+                            onCycleRepeat
+                        )
+                    }
+                }
                 }
             }
         }
@@ -859,7 +1181,7 @@ fun FullPlayerSheet(
                     ModesPanel(
                         audioQuality = audioQuality,
                         videoQuality = videoQuality,
-                        hasVideoAvailable = hasVideoAvailable,
+                        hasVideoAvailable = allowVideoSwitch && hasVideoAvailable,
                         playbackSpeed = playbackSpeed,
                         playbackPitch = playbackPitch,
                         abLoopStartMs = abLoopStartMs,
@@ -884,18 +1206,239 @@ fun FullPlayerSheet(
             }
         )
     }
+
+    if (showSubtitlePicker) {
+        SubtitlePickerDialog(
+            tracks = videoSubtitles,
+            selectedTrack = selectedSubtitleTrack,
+            isLoading = isSubtitlesLoading,
+            onSelect = {
+                onSelectSubtitleTrack(it)
+                showSubtitlePicker = false
+            },
+            onDismiss = { showSubtitlePicker = false }
+        )
+    }
+}
+
+private data class SyncPosition(
+    val activeIdx: Int,
+    val passedIdx: Int,
+    val scrollTargetIdx: Int
+)
+
+private fun computeSyncPosition(
+    syncedLyrics: List<LyricLine>,
+    subtitleCues: List<SubtitleCue>,
+    isGeneralVideo: Boolean,
+    positionMs: Long
+): SyncPosition {
+    if (isGeneralVideo && subtitleCues.isNotEmpty()) {
+        val passed = findLastStartedSubtitleIndex(subtitleCues, positionMs)
+        val active = if (passed >= 0 && positionMs <= subtitleCues[passed].endMs) passed else -1
+        return SyncPosition(activeIdx = active, passedIdx = passed, scrollTargetIdx = passed)
+    }
+    if (syncedLyrics.isEmpty()) return SyncPosition(-1, -1, -1)
+    var low = 0
+    var high = syncedLyrics.lastIndex
+    var passed = -1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (syncedLyrics[mid].timeMs <= positionMs) {
+            passed = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return SyncPosition(activeIdx = passed, passedIdx = passed, scrollTargetIdx = passed)
+}
+
+private fun findLastStartedSubtitleIndex(cues: List<SubtitleCue>, positionMs: Long): Int {
+    if (cues.isEmpty()) return -1
+    var low = 0
+    var high = cues.lastIndex
+    var candidate = -1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (cues[mid].startMs <= positionMs) {
+            candidate = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return candidate
+}
+
+private fun findActiveSubtitleCue(cues: List<SubtitleCue>, positionMs: Long): SubtitleCue? {
+    val idx = findLastStartedSubtitleIndex(cues, positionMs)
+    if (idx < 0) return null
+    val cue = cues[idx]
+    return if (positionMs <= cue.endMs) cue else null
+}
+
+@Composable
+private fun SubtitleOverlay(
+    text: String,
+    isFullscreen: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = if (isFullscreen) 16.sp else 12.sp,
+        lineHeight = if (isFullscreen) 22.sp else 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .widthIn(max = if (isFullscreen) 640.dp else 360.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.76f))
+            .padding(
+                horizontal = if (isFullscreen) 14.dp else 9.dp,
+                vertical = if (isFullscreen) 6.dp else 4.dp
+            )
+    )
+}
+
+@Composable
+private fun SubtitleTogglePill(
+    selectedTrack: VideoSubtitleTrack?,
+    isLoading: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = selectedTrack != null
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .border(
+                width = 1.dp,
+                color = if (active) accentColor else Color.White.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(6.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.ClosedCaption,
+            contentDescription = "Subtitles",
+            tint = if (active) accentColor else Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = if (isLoading) "…" else (selectedTrack?.languageCode?.uppercase()?.substringBefore("-") ?: "OFF"),
+            color = if (active) accentColor else Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun SubtitlePickerDialog(
+    tracks: List<VideoSubtitleTrack>,
+    selectedTrack: VideoSubtitleTrack?,
+    isLoading: Boolean,
+    onSelect: (VideoSubtitleTrack?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = LocalYuriPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Subtitles / Captions", color = p.ink, fontWeight = FontWeight.Bold)
+                if (isLoading) {
+                    CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val offSelected = selectedTrack == null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (offSelected) p.accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { onSelect(null) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Off",
+                        color = if (offSelected) p.accent else p.ink,
+                        fontWeight = if (offSelected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (offSelected) {
+                        Icon(Icons.Default.Check, null, tint = p.accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+                tracks.forEach { sub ->
+                    val isSel = selectedTrack?.url == sub.url
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSel) p.accent.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable { onSelect(sub) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = sub.label,
+                            color = if (isSel) p.accent else p.ink,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSel) {
+                            Icon(Icons.Default.Check, null, tint = p.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = p.accent, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable
 private fun QueuePanel(
     queue: List<YuriTrack>,
     currentIndex: Int,
+    sourceSubtitle: String = "",
     isAutoplay: Boolean,
     onToggleAutoplay: () -> Unit,
     onSelectIndex: (Int) -> Unit,
-    onRemoveIndex: (Int) -> Unit
+    onRemoveIndex: (Int) -> Unit,
+    onShuffleQueue: () -> Unit = {},
+    onClearQueue: () -> Unit = {}
 ) {
     val p = LocalYuriPalette.current
+    val upcoming = queue.withIndex().filter { it.index > currentIndex }
+    val nextTitle = if (sourceSubtitle.isNotBlank()) "Next from: $sourceSubtitle" else "Next up (${upcoming.size})"
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         queue.getOrNull(currentIndex)?.let { now ->
             item(key = "q_now_title") { QueueHeader("Now playing") }
@@ -904,29 +1447,65 @@ private fun QueuePanel(
             }
         }
         item(key = "q_next_title") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Next up", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text("Autoplay", color = p.muted, fontSize = 12.sp)
-                Spacer(modifier = Modifier.width(6.dp))
-                Switch(
-                    checked = isAutoplay,
-                    onCheckedChange = { onToggleAutoplay() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = p.onAccent,
-                        checkedTrackColor = p.accent,
-                        uncheckedThumbColor = p.muted,
-                        uncheckedTrackColor = p.surfaceElevated,
-                        uncheckedBorderColor = Color.Transparent
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = nextTitle,
+                        color = p.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                )
+                    Text("Autoplay", color = p.muted, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Switch(
+                        checked = isAutoplay,
+                        onCheckedChange = { onToggleAutoplay() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = p.onAccent,
+                            checkedTrackColor = p.accent,
+                            uncheckedThumbColor = p.muted,
+                            uncheckedTrackColor = p.surfaceElevated,
+                            uncheckedBorderColor = Color.Transparent
+                        )
+                    )
+                }
+                if (upcoming.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = "Shuffle upcoming",
+                            color = p.ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.surfaceElevated)
+                                .clickable { onShuffleQueue() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            text = "Clear queue",
+                            color = p.muted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.surfaceElevated)
+                                .clickable { onClearQueue() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
-        val upcoming = queue.withIndex().filter { it.index > currentIndex }
         if (upcoming.isEmpty()) {
             item(key = "q_empty") {
                 Text(
@@ -1009,9 +1588,11 @@ private fun QueueRow(
 @Composable
 private fun LyricsPanel(
     syncedLyrics: List<LyricLine>,
+    subtitleCues: List<SubtitleCue> = emptyList(),
     plainLyrics: String?,
     positionMs: Long,
     isLoading: Boolean,
+    isGeneralVideo: Boolean = false,
     onSeek: (Long) -> Unit,
     bgColor: Color = Color(0xFF3A3A3A)
 ) {
@@ -1055,25 +1636,29 @@ private fun LyricsPanel(
         }
     }
 
-    val activeIdx = remember(syncedLyrics, positionMs) {
-        if (syncedLyrics.isEmpty()) -1
-        else syncedLyrics.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+    val syncPos = remember(syncedLyrics, subtitleCues, isGeneralVideo, positionMs) {
+        computeSyncPosition(
+            syncedLyrics = syncedLyrics,
+            subtitleCues = subtitleCues,
+            isGeneralVideo = isGeneralVideo,
+            positionMs = positionMs
+        )
     }
 
-    // Keep the active line in the upper third, like Spotify
-    LaunchedEffect(activeIdx, viewType) {
-        if (viewType == LyricsViewType.PER_MINUTE && activeIdx >= 0 && syncedLyrics.isNotEmpty()) {
+    // Keep the active line in the upper third, like Spotify (snappy scroll without lag)
+    LaunchedEffect(syncPos.scrollTargetIdx, viewType) {
+        val targetIdx = syncPos.scrollTargetIdx
+        if (viewType == LyricsViewType.PER_MINUTE && targetIdx >= 0 && syncedLyrics.isNotEmpty()) {
             val info = listState.layoutInfo
             val viewport = info.viewportSize.height
-            val item = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+            val item = info.visibleItemsInfo.firstOrNull { it.index == targetIdx }
             if (item != null) {
-                // Line is on screen: glide it up with a soft ease instead of a hard jump.
                 listState.animateScrollBy(
                     value = (item.offset - viewport / 3).toFloat(),
-                    animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
                 )
             } else {
-                listState.animateScrollToItem(activeIdx, scrollOffset = -(viewport / 3))
+                listState.animateScrollToItem(targetIdx, scrollOffset = -(viewport / 3))
             }
         }
     }
@@ -1098,7 +1683,7 @@ private fun LyricsPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Lyrics",
+                text = if (isGeneralVideo) "Subtitles" else "Lyrics",
                 color = activeColor,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
@@ -1193,10 +1778,15 @@ private fun LyricsPanel(
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Lyrics aren't available", color = activeColor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text(
+                        if (isGeneralVideo) "Subtitles aren't available" else "Lyrics aren't available",
+                        color = activeColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "We couldn't find lyrics for this song yet.",
+                        if (isGeneralVideo) "This video doesn't have captions available." else "We couldn't find lyrics for this song yet.",
                         color = activeColor.copy(alpha = 0.7f),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
@@ -1205,18 +1795,18 @@ private fun LyricsPanel(
 
                 viewType == LyricsViewType.KARAOKE && syncedLyrics.isNotEmpty() -> {
                     // Karaoke: one big line at a time, filling as it's sung
-                    val curIdx = if (activeIdx >= 0) activeIdx else 0
+                    val curIdx = (if (syncPos.activeIdx >= 0) syncPos.activeIdx else syncPos.passedIdx).coerceAtLeast(0)
                     val curStart = syncedLyrics.getOrNull(curIdx)?.timeMs ?: 0L
-                    val nextStart = syncedLyrics.getOrNull(curIdx + 1)?.timeMs ?: (curStart + 4000L)
-                    val lineDuration = (nextStart - curStart).coerceAtLeast(500L)
+                    val cueEnd = if (isGeneralVideo) subtitleCues.getOrNull(curIdx)?.endMs else null
+                    val nextStart = cueEnd ?: syncedLyrics.getOrNull(curIdx + 1)?.timeMs ?: (curStart + 4000L)
+                    val lineDuration = (nextStart - curStart).coerceAtLeast(300L)
                     val target = ((positionMs - curStart).toFloat() / lineDuration.toFloat()).coerceIn(0f, 1f)
-                    val progress by animateFloatAsState(target, tween(250), label = "karaoke_progress")
+                    val progress by animateFloatAsState(target, tween(140), label = "karaoke_progress")
 
                     AnimatedContent(
                         targetState = curIdx,
                         transitionSpec = {
-                            (slideInVertically(tween(300)) { it / 3 } + fadeIn(tween(300)))
-                                .togetherWith(slideOutVertically(tween(220)) { -it / 3 } + fadeOut(tween(220)))
+                            fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
                         },
                         label = "karaoke_line",
                         modifier = Modifier.fillMaxSize()
@@ -1270,53 +1860,24 @@ private fun LyricsPanel(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         itemsIndexed(baseTexts) { idx, line ->
+                            val isActive = synced && idx == syncPos.activeIdx
+                            val isSung = synced && idx <= syncPos.passedIdx && !isActive
                             val target = when {
                                 !synced -> activeColor
-                                idx == activeIdx -> activeColor
-                                idx < activeIdx -> sungColor
+                                isActive -> activeColor
+                                isSung -> sungColor
                                 else -> upcomingColor
                             }
-                            val color by animateColorAsState(target, tween(450), label = "lyric_color")
+                            val color by animateColorAsState(target, tween(160), label = "lyric_color")
                             val secondary = when (displayMode) {
                                 LyricsDisplayMode.ORIGINAL -> null
                                 LyricsDisplayMode.ROMAJI -> romajiLines.getOrNull(idx)
                                 LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
                             }
 
-                            // ---- Line-change animation ----
-                            val dist = if (synced && activeIdx >= 0) idx - activeIdx else 0
-                            val isActive = synced && dist == 0
-                            // Active line grows slightly; the rest settle back a touch smaller.
-                            val lineScale by animateFloatAsState(
-                                targetValue = if (!synced || isActive) 1f else 0.93f,
-                                animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow),
-                                label = "lyric_scale"
-                            )
-                            // Soft glow behind the line being sung.
-                            val glow by animateFloatAsState(
-                                targetValue = if (isActive) 18f else 0f,
-                                animationSpec = tween(500),
-                                label = "lyric_glow"
-                            )
-                            // Staggered "wave": on each line change, lines below the active one
-                            // lag a little and spring back one after another.
-                            val lag = remember { Animatable(0f) }
-                            LaunchedEffect(activeIdx) {
-                                if (synced && activeIdx > 0 && dist in 0..8) {
-                                    lag.snapTo(22f)
-                                    delay(dist * 45L)
-                                    lag.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow))
-                                }
-                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer {
-                                        scaleX = lineScale
-                                        scaleY = lineScale
-                                        translationY = lag.value * density
-                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                    }
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = synced) {
                                         syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
@@ -1326,15 +1887,8 @@ private fun LyricsPanel(
                                     text = line,
                                     color = color,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = if (synced) 24.sp else 20.sp,
-                                    lineHeight = if (synced) 31.sp else 27.sp,
-                                    style = TextStyle(
-                                        shadow = if (glow > 0.5f) Shadow(
-                                            color = activeColor.copy(alpha = 0.45f),
-                                            offset = Offset.Zero,
-                                            blurRadius = glow
-                                        ) else null
-                                    )
+                                    fontSize = if (synced) 22.sp else 20.sp,
+                                    lineHeight = if (synced) 29.sp else 27.sp
                                 )
                                 if (!secondary.isNullOrBlank() && secondary != line) {
                                     Text(
@@ -1782,6 +2336,37 @@ private fun ModesPanel(
 }
 
 @Composable
+private fun ToggleIconRes(
+    iconRes: Int,
+    description: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val p = LocalYuriPalette.current
+    Column(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable { onClick() }
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = description,
+            tint = if (active) p.accent else p.ink.copy(alpha = 0.75f),
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(if (active) p.accent else Color.Transparent)
+        )
+    }
+}
+
+@Composable
 private fun ToggleIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
@@ -1902,9 +2487,11 @@ private fun formatMs(ms: Long): String {
 private fun SpotifyLyricsCard(
     syncedLyrics: List<LyricLine>,
     plainLyrics: String?,
-    activeIdx: Int,
+    syncPos: SyncPosition,
     isLoading: Boolean,
+    isGeneralVideo: Boolean = false,
     cardColor: Color,
+    isLight: Boolean = false,
     onOpen: () -> Unit,
     onSeek: (Long) -> Unit
 ) {
@@ -1914,16 +2501,21 @@ private fun SpotifyLyricsCard(
     }
     val synced = syncedLyrics.isNotEmpty()
     val listState = rememberLazyListState()
+    val cardInk = if (isLight) Color(0xFF111111) else Color.White
+    val upcomingInk = if (isLight) Color(0xFF111111).copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.6f)
+    val pillBg = if (isLight) Color(0xFF111111) else Color.White
+    val pillFg = if (isLight) Color.White else Color.Black
 
     // Glide the active line to the top of the card, like Spotify.
-    LaunchedEffect(activeIdx, lines.size) {
-        if (!synced || activeIdx < 0) return@LaunchedEffect
-        val target = (activeIdx - 1).coerceAtLeast(0)
+    LaunchedEffect(syncPos.scrollTargetIdx, lines.size) {
+        val targetIdx = syncPos.scrollTargetIdx
+        if (!synced || targetIdx < 0) return@LaunchedEffect
+        val target = (targetIdx - 1).coerceAtLeast(0)
         val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
         if (item != null) {
             listState.animateScrollBy(
                 item.offset.toFloat(),
-                tween(durationMillis = 650, easing = FastOutSlowInEasing)
+                tween(durationMillis = 260, easing = FastOutSlowInEasing)
             )
         } else {
             listState.animateScrollToItem(target)
@@ -1945,8 +2537,8 @@ private fun SpotifyLyricsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (synced) "Lyrics" else "Lyrics preview",
-                color = Color.White,
+                if (isGeneralVideo) "Subtitles" else if (synced) "Lyrics" else "Lyrics preview",
+                color = cardInk,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
                 modifier = Modifier.weight(1f)
@@ -1955,11 +2547,11 @@ private fun SpotifyLyricsCard(
                 Icon(
                     Icons.Default.OpenInFull,
                     contentDescription = "Open lyrics",
-                    tint = Color.White,
+                    tint = cardInk,
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.25f))
+                        .background(if (isLight) Color.Black.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.25f))
                         .padding(7.dp)
                 )
             }
@@ -1968,13 +2560,13 @@ private fun SpotifyLyricsCard(
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             when {
                 isLoading -> CircularProgressIndicator(
-                    color = Color.White,
+                    color = cardInk,
                     strokeWidth = 2.dp,
                     modifier = Modifier.align(Alignment.Center).size(26.dp)
                 )
                 lines.isEmpty() -> Text(
-                    "Lyrics aren't available for this song.",
-                    color = Color.White.copy(alpha = 0.85f),
+                    if (isGeneralVideo) "Subtitles aren't available for this video." else "Lyrics aren't available for this song.",
+                    color = cardInk.copy(alpha = 0.85f),
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.Center).padding(16.dp)
@@ -1988,30 +2580,22 @@ private fun SpotifyLyricsCard(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(lines) { idx, line ->
+                            val isActive = synced && idx == syncPos.activeIdx
+                            val isSung = synced && idx <= syncPos.passedIdx && !isActive
                             val target = when {
-                                !synced || idx == activeIdx -> Color.White
-                                idx < activeIdx -> Color.White.copy(alpha = 0.65f)
-                                else -> Color.Black.copy(alpha = 0.6f)
+                                !synced || isActive -> cardInk
+                                isSung -> cardInk.copy(alpha = 0.65f)
+                                else -> upcomingInk
                             }
-                            val color by animateColorAsState(target, tween(450), label = "card_lyric_color")
-                            val scale by animateFloatAsState(
-                                if (!synced || idx == activeIdx) 1f else 0.96f,
-                                spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow),
-                                label = "card_lyric_scale"
-                            )
+                            val color by animateColorAsState(target, tween(160), label = "card_lyric_color")
                             Text(
                                 text = line,
                                 color = color,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp,
-                                lineHeight = 29.sp,
+                                fontSize = 21.sp,
+                                lineHeight = 28.sp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                    }
                                     .clickable(enabled = synced) {
                                         syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
                                     }
@@ -2027,15 +2611,15 @@ private fun SpotifyLyricsCard(
                             .background(Brush.verticalGradient(listOf(Color.Transparent, cardColor)))
                     )
                     Text(
-                        "Show lyrics",
-                        color = Color.Black,
+                        if (isGeneralVideo) "Show subtitles" else "Show lyrics",
+                        color = pillFg,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 14.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White)
+                            .background(pillBg)
                             .clickable { onOpen() }
                             .padding(horizontal = 18.dp, vertical = 8.dp)
                     )

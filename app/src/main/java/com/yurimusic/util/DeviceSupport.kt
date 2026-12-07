@@ -53,12 +53,16 @@ object DeviceSupport {
     var selectedOutputId: Int? = null
         private set
 
+    @Volatile
+    private var selectedOutputDevice: AudioDeviceInfo? = null
+
     /** Outputs we can play to right now: this phone + connected Bluetooth / wired / USB audio. */
     fun availableOutputs(context: Context): List<OutputDevice> {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val outs = am?.let { runCatching { it.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }.getOrNull() }
             .orEmpty()
-        val list = mutableListOf(OutputDevice(-1, "This phone", OutputDevice.Kind.PHONE, null))
+        val speakerDevice = outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        val externalList = mutableListOf<OutputDevice>()
         val seen = HashSet<String>()
         for (d in outs) {
             val kind = when (d.type) {
@@ -79,26 +83,47 @@ object DeviceSupport {
                 else -> "Bluetooth device"
             }
             // Bluetooth devices often appear twice (A2DP + BLE): keep one entry per name/kind
-            if (seen.add("$kind/$name")) list += OutputDevice(d.id, name, kind, d)
+            if (seen.add("$kind/$name")) externalList += OutputDevice(d.id, name, kind, d)
         }
-        // Forget a choice whose device was disconnected
-        if (selectedOutputId != null && list.none { it.id == selectedOutputId }) selectedOutputId = null
+        // Only pass builtinSpeaker explicitly when external outputs exist; otherwise use system default (null)
+        val phoneDevice = if (externalList.isNotEmpty()) speakerDevice else null
+        val list = listOf(OutputDevice(-1, "This phone", OutputDevice.Kind.PHONE, phoneDevice)) + externalList
+        // Forget a choice whose device was disconnected (or revert to auto when no external outputs remain)
+        val sel = selectedOutputId
+        if (sel != null && (sel != -1 && list.none { it.id == sel } || sel == -1 && externalList.isEmpty())) {
+            selectedOutputId = null
+            selectedOutputDevice = null
+            com.yurimusic.player.YuriMediaService.sharedPlayer?.let { player ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    runCatching { player.setPreferredAudioDevice(null) }
+                }
+            }
+        }
         return list
     }
 
     /**
      * Send our audio to [output] (Spotify-style "Connect"). Uses ExoPlayer's preferred audio
-     * device, so only YuriMusic is rerouted; "This phone" goes back to Android's default route.
+     * device, so only YuriMusic is rerouted; remembers selection even before playback starts.
      */
     fun selectOutput(output: OutputDevice) {
+        selectedOutputId = if (output.id == -1 && output.device == null) null else output.id
+        selectedOutputDevice = output.device
         val player = com.yurimusic.player.YuriMediaService.sharedPlayer ?: return
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             runCatching { player.setPreferredAudioDevice(output.device) }
         }
-        selectedOutputId = output.device?.id
     }
 
-    /** Name of the device audio is going to right now, e.g. "Phone speaker" or "Galaxy Buds". */
+    /** Apply any output selected before the ExoPlayer instance was created (e.g. from Settings). */
+    fun applyPreferredOutput(player: androidx.media3.exoplayer.ExoPlayer) {
+        val dev = selectedOutputDevice ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { player.setPreferredAudioDevice(dev) }
+        }
+    }
+
+    /** Name of the device audio is going to right now, e.g. "This phone" or "Galaxy Buds". */
     fun currentOutputName(context: Context): String {
         selectedOutputId?.let { id ->
             availableOutputs(context).firstOrNull { it.id == id }?.let { return it.name }

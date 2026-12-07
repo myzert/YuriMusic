@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,15 +46,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,12 +78,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.yurimusic.data.api.YouTubeMusicClient
 import com.yurimusic.data.model.SearchFilter
 import com.yurimusic.data.model.SearchResults
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.components.BrutalistChip
+import com.yurimusic.ui.components.PlayVideoUrlSheet
 import com.yurimusic.ui.components.TrackRowItem
 import com.yurimusic.ui.theme.LocalYuriPalette
 
@@ -135,24 +130,32 @@ fun SearchScreen(
     isPlaying: Boolean = false,
     onRemoveHistory: (String) -> Unit = {},
     onClearHistory: () -> Unit = {},
-    onPlayVideoUrl: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> }
+    enableMusicVideos: Boolean = false,
+    enableGeneralYtVideo: Boolean = false,
+    recentUrls: List<String> = emptyList(),
+    onOpenOrImportUrl: (String) -> Unit = {},
+    onPlayVideoUrl: (String, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val p = LocalYuriPalette.current
     val focus = LocalFocusManager.current
     var showVideoUrlDialog by remember { mutableStateOf(false) }
+    val showAnyVideoFeature = enableMusicVideos || enableGeneralYtVideo
     val hasResults = results.tracks.isNotEmpty() || results.playlists.isNotEmpty() || results.artists.isNotEmpty()
     val showSuggestions = query.isNotBlank() && suggestions.isNotEmpty() && !isSearching
+    val pastedUrl = remember(query) { YouTubeMusicClient.extractFirstUrl(query) }
 
     fun submit(q: String) {
         focus.clearFocus()
         onSearch(q)
     }
 
-    if (showVideoUrlDialog) {
-        PlayVideoUrlDialog(
+    if (showVideoUrlDialog && showAnyVideoFeature) {
+        PlayVideoUrlSheet(
+            recentUrls = recentUrls,
+            defaultVideoMode = enableGeneralYtVideo || enableMusicVideos,
             onDismiss = { showVideoUrlDialog = false },
-            onPlay = { url, onResult ->
-                onPlayVideoUrl(url) { ok, msg ->
+            onPlay = { url, preferVideo, onResult ->
+                onPlayVideoUrl(url, preferVideo) { ok, msg ->
                     if (ok) showVideoUrlDialog = false
                     onResult(ok, msg)
                 }
@@ -175,28 +178,30 @@ fun SearchScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 24.sp
             )
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(p.surfaceElevated)
-                    .border(1.dp, p.border, RoundedCornerShape(50))
-                    .clickable { showVideoUrlDialog = true }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Videocam,
-                    contentDescription = "Play Video URL",
-                    tint = p.accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Video URL",
-                    color = p.ink,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (showAnyVideoFeature) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(p.surfaceElevated)
+                        .border(1.dp, p.border, RoundedCornerShape(50))
+                        .clickable { showVideoUrlDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = "Play via URL",
+                        tint = p.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Play URL",
+                        color = p.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
         SearchBar(
@@ -204,6 +209,17 @@ fun SearchScreen(
             onQueryChange = onQueryChange,
             onSubmit = { submit(query) }
         )
+
+        if (!pastedUrl.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            PastedUrlActionCard(
+                url = pastedUrl,
+                onPlayVideo = { onPlayVideoUrl(pastedUrl, true) { _, _ -> } },
+                onPlayAudio = { onPlayVideoUrl(pastedUrl, false) { _, _ -> } },
+                onImportLink = { onOpenOrImportUrl(pastedUrl) },
+                showVideoOption = showAnyVideoFeature
+            )
+        }
 
         if (isSearching && hasResults) {
             androidx.compose.material3.LinearProgressIndicator(
@@ -215,12 +231,21 @@ fun SearchScreen(
                     .height(2.dp)
             )
         }
-        if (hasResults || isSearching) {
+        if (hasResults || isSearching || query.isNotBlank()) {
+            val availableFilters = remember(enableMusicVideos, enableGeneralYtVideo) {
+                SearchFilter.entries.filter { f ->
+                    when (f) {
+                        SearchFilter.VIDEOS -> enableMusicVideos
+                        SearchFilter.YT_VIDEOS -> enableGeneralYtVideo
+                        else -> true
+                    }
+                }
+            }
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                items(SearchFilter.entries) { f ->
+                items(availableFilters) { f ->
                     BrutalistChip(label = f.label, selected = filter == f, onClick = { onSelectFilter(f) })
                 }
             }
@@ -353,84 +378,91 @@ private fun BrowsePage(
     onClearHistory: () -> Unit
 ) {
     val p = LocalYuriPalette.current
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (history.isNotEmpty()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val tileCols = when {
+            maxWidth >= 840.dp -> 4
+            maxWidth >= 520.dp -> 3
+            else -> 2
+        }
+        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (history.isNotEmpty()) {
+                item {
+                    Text(
+                        "Recent searches",
+                        color = p.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+                items(history.take(6), key = { "h_$it" }) { term ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSearch(term) }
+                            .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(p.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.History, null, tint = p.muted)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = term,
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { onRemoveHistory(term) }) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = p.muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        text = "Clear recent searches",
+                        color = p.ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(p.surfaceElevated)
+                            .clickable { onClearHistory() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             item {
                 Text(
-                    "Recent searches",
+                    "Browse all",
                     color = p.ink,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
                 )
             }
-            items(history.take(6), key = { "h_$it" }) { term ->
+            items(BrowseTiles.chunked(tileCols), key = { "row_${it.first().first}" }) { rowTiles ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSearch(term) }
-                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(p.surfaceElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.History, null, tint = p.muted)
+                    rowTiles.forEach { (title, q, color) ->
+                        BrowseTile(title = title, color = Color(color), modifier = Modifier.weight(1f)) { onSearch(q) }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = term,
-                        color = p.ink,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { onRemoveHistory(term) }) {
-                        Icon(Icons.Default.Close, contentDescription = "Remove", tint = p.muted, modifier = Modifier.size(18.dp))
-                    }
+                    repeat(tileCols - rowTiles.size) { Spacer(modifier = Modifier.weight(1f)) }
                 }
-            }
-            item {
-                Text(
-                    text = "Clear recent searches",
-                    color = p.ink,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(p.surfaceElevated)
-                        .clickable { onClearHistory() }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-        }
-
-        item {
-            Text(
-                "Browse all",
-                color = p.ink,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
-            )
-        }
-        items(BrowseTiles.chunked(2), key = { "row_${it.first().first}" }) { pair ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                pair.forEach { (title, q, color) ->
-                    BrowseTile(title = title, color = Color(color), modifier = Modifier.weight(1f)) { onSearch(q) }
-                }
-                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
             }
         }
     }
@@ -526,7 +558,11 @@ private fun ResultsList(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (isArtist) "Artist" else "Song • ${topTrack!!.artist}",
+                            text = when {
+                                isArtist -> "Artist"
+                                topTrack!!.isVideo -> "Video • ${topTrack.artist}"
+                                else -> "Song • ${topTrack.artist}"
+                            },
                             color = p.muted,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -555,10 +591,16 @@ private fun ResultsList(
             }
         }
 
-        // ---------- Songs ----------
-        if (results.tracks.isNotEmpty() && (showAll || filter == SearchFilter.SONGS || filter == SearchFilter.VIDEOS)) {
+        // ---------- Songs & Videos ----------
+        if (results.tracks.isNotEmpty() && (showAll || filter == SearchFilter.SONGS || filter == SearchFilter.VIDEOS || filter == SearchFilter.YT_VIDEOS)) {
             item(key = "songs_title") {
-                ResultHeader(if (filter == SearchFilter.VIDEOS) "Videos" else "Songs")
+                ResultHeader(
+                    when (filter) {
+                        SearchFilter.VIDEOS -> "Music Videos (MV)"
+                        SearchFilter.YT_VIDEOS -> "YouTube Videos"
+                        else -> "Songs"
+                    }
+                )
             }
             val list = if (showAll) results.tracks.take(5) else results.tracks
             items(list, key = { "sr_tr_${it.id}" }) { track ->
@@ -729,147 +771,4 @@ private fun ResultHeader(text: String) {
         fontSize = 20.sp,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)
     )
-}
-
-@Composable
-private fun PlayVideoUrlDialog(
-    onDismiss: () -> Unit,
-    onPlay: (String, (Boolean, String) -> Unit) -> Unit
-) {
-    val p = LocalYuriPalette.current
-    val clipboard = LocalClipboardManager.current
-    var url by remember { mutableStateOf("") }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(p.background)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 8.dp)
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, "Close", tint = p.ink)
-                }
-                Text("Play Video via URL", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("Watch or listen via URL", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 26.sp)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Paste a YouTube or direct video URL (for stories, podcasts, or any video). URL is required.",
-                color = p.muted,
-                fontSize = 14.sp
-            )
-            Spacer(Modifier.height(20.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(p.surface)
-                    .border(
-                        1.dp,
-                        if (errorMsg != null) p.alertRed else if (url.isNotBlank()) p.accent else p.border,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .padding(start = 14.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Link,
-                    null,
-                    tint = if (url.isNotBlank()) p.accent else p.muted,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-                    if (url.isEmpty()) {
-                        Text("https://youtu.be/... or https://youtube.com/watch?v=...", color = p.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    BasicTextField(
-                        value = url,
-                        onValueChange = { url = it; errorMsg = null },
-                        singleLine = true,
-                        textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
-                        cursorBrush = SolidColor(p.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = {
-                            onPlay(url.trim()) { ok, msg -> if (!ok) errorMsg = msg }
-                        }),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (url.isEmpty()) {
-                    Text(
-                        "Paste",
-                        color = p.ink,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(p.surfaceElevated)
-                            .clickable {
-                                clipboard.getText()?.text?.trim()?.let {
-                                    url = it
-                                    errorMsg = null
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
-                } else {
-                    IconButton(onClick = { url = ""; errorMsg = null }) {
-                        Icon(Icons.Default.Close, "Clear", tint = p.muted, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            if (errorMsg != null) {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.alertRed.copy(alpha = 0.15f))
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.ErrorOutline, null, tint = p.alertRed)
-                    Spacer(Modifier.width(10.dp))
-                    Text(errorMsg!!, color = p.ink, fontSize = 13.sp)
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-            val canPlay = url.isNotBlank()
-            Box(Modifier.fillMaxWidth().padding(bottom = 16.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Play Video",
-                    color = if (canPlay) p.onAccent else p.muted,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .then(
-                            if (canPlay) Modifier.background(p.accent)
-                            else Modifier.border(1.dp, p.muted, RoundedCornerShape(50))
-                        )
-                        .clickable {
-                            onPlay(url.trim()) { ok, msg -> if (!ok) errorMsg = msg }
-                        }
-                        .padding(horizontal = 32.dp, vertical = 13.dp)
-                )
-            }
-        }
-    }
 }

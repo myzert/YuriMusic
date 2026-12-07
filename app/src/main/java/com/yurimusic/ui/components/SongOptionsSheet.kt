@@ -47,9 +47,11 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -76,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.yurimusic.R
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.theme.LocalYuriPalette
@@ -101,7 +105,10 @@ fun SongOptionsSheet(
     onPlayNext: () -> Unit,
     onOpenQueue: () -> Unit,
     onGoToArtist: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onPlayAsVideo: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
+    onStartRadio: (() -> Unit)? = null
 ) {
     val p = LocalYuriPalette.current
     var page by remember { mutableStateOf(SheetPage.MAIN) }
@@ -109,7 +116,9 @@ fun SongOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = p.surfaceElevated
+        containerColor = p.surfaceElevated,
+        tonalElevation = 0.dp,
+        scrimColor = Color.Black.copy(alpha = 0.72f)
     ) {
         Column(
             modifier = Modifier
@@ -145,19 +154,34 @@ fun SongOptionsSheet(
             HorizontalDivider(color = p.border, modifier = Modifier.padding(vertical = 10.dp))
 
             if (page == SheetPage.MAIN) {
-                SheetRow(
-                    icon = if (isLiked) Icons.Default.CheckCircle else Icons.Default.AddCircleOutline,
-                    label = if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
-                    tint = if (isLiked) p.accent else null
-                ) { onToggleLike(); onDismiss() }
-                SheetRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") { page = SheetPage.PLAYLISTS }
-                SheetRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") { onAddToQueue(); onDismiss() }
-                SheetRow(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") { onPlayNext(); onDismiss() }
-                if (canOpenQueue) {
-                    SheetRow(Icons.AutoMirrored.Filled.QueueMusic, "Go to queue") { onDismiss(); onOpenQueue() }
+                Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    SheetRowRes(
+                        iconRes = if (isLiked) R.drawable.ic_sp_check_circle else R.drawable.ic_sp_plus_circle,
+                        label = if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                        tint = if (isLiked) p.accent else null
+                    ) { onToggleLike(); onDismiss() }
+                    SheetRowRes(R.drawable.ic_sp_add_to_playlist, "Add to playlist") { page = SheetPage.PLAYLISTS }
+                    SheetRowRes(R.drawable.ic_sp_add_to_queue, "Add to queue") { onAddToQueue(); onDismiss() }
+                    SheetRow(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") { onPlayNext(); onDismiss() }
+                    if (canOpenQueue) {
+                        SheetRowRes(R.drawable.ic_sp_queue, "Go to queue") { onDismiss(); onOpenQueue() }
+                    }
+                    if (onStartRadio != null && !track.isGeneralVideo) {
+                        SheetRowRes(R.drawable.ic_sp_radio, "Go to song radio") { onDismiss(); onStartRadio() }
+                    }
+                    if (onPlayAsVideo != null) {
+                        SheetRowRes(
+                            iconRes = R.drawable.ic_sp_video,
+                            label = if (track.isVideo) "Watch video" else "Watch MV / Video",
+                            tint = p.accent
+                        ) { onDismiss(); onPlayAsVideo() }
+                    }
+                    SheetRow(Icons.Default.Person, "Go to artist") { onDismiss(); onGoToArtist() }
+                    if (onCopyLink != null) {
+                        SheetRowRes(R.drawable.ic_sp_copy, "Copy link") { onDismiss(); onCopyLink() }
+                    }
+                    SheetRowRes(R.drawable.ic_sp_share, "Share") { onDismiss(); onShare() }
                 }
-                SheetRow(Icons.Default.Person, "Go to artist") { onDismiss(); onGoToArtist() }
-                SheetRow(Icons.Default.Share, "Share") { onDismiss(); onShare() }
             } else {
                 PlaylistPicker(
                     playlists = playlists,
@@ -167,6 +191,22 @@ fun SongOptionsSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SheetRowRes(iconRes: Int, label: String, tint: Color? = null, onClick: () -> Unit) {
+    val p = LocalYuriPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(painterResource(iconRes), null, tint = tint ?: p.muted, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(18.dp))
+        Text(label, color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     }
 }
 

@@ -30,6 +30,8 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -105,6 +107,29 @@ class YuriMediaService : MediaSessionService() {
                 service.refreshCustomLayout()
                 com.yurimusic.widget.YuriMusicWidgetProvider.setModes(service, isShuffle, repeatMode)
             }
+        }
+
+        /**
+         * Plays an adaptive HD video-only stream merged with a separate audio stream
+         * (used for 720p/1080p HD YouTube playback). Returns false if service isn't ready.
+         */
+        @OptIn(UnstableApi::class)
+        fun playMergedMedia(
+            videoMediaItem: androidx.media3.common.MediaItem,
+            audioUrl: String,
+            startPositionMs: Long
+        ): Boolean {
+            val service = instance ?: return false
+            val player = sharedPlayer ?: return false
+            val factory = DefaultMediaSourceFactory(service)
+            val videoSource = factory.createMediaSource(videoMediaItem)
+            val audioItem = androidx.media3.common.MediaItem.fromUri(audioUrl)
+            val audioSource = factory.createMediaSource(audioItem)
+            val merged = MergingMediaSource(videoSource, audioSource)
+            player.setMediaSource(merged, startPositionMs)
+            player.prepare()
+            player.play()
+            return true
         }
     }
 
@@ -199,6 +224,7 @@ class YuriMediaService : MediaSessionService() {
             .build()
 
         sharedPlayer = exoPlayer
+        com.yurimusic.util.DeviceSupport.applyPreferredOutput(exoPlayer)
 
         phoneEffectsEnabled = com.yurimusic.data.local.LocalLibraryStore(this).getFlag("phone_effects", true)
         openEffectSession(exoPlayer.audioSessionId)

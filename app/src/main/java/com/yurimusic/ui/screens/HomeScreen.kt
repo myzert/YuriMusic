@@ -25,6 +25,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -104,9 +106,18 @@ fun HomeScreen(
 ) {
     val p = LocalYuriPalette.current
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideTablet = maxWidth >= 600.dp
+        val heroTracks = shelves.firstOrNull()?.items.orEmpty()
+        val firstShelfTracks = heroTracks
+        val today = remember { java.time.LocalDate.now() }
+        val dailyMixVisible = showDailyMix && dailyMixDismissedDay != today.toEpochDay()
+        val mixIsCurrent = currentTrack != null && heroTracks.any { it.id == currentTrack.id }
+        val hasQuickPicks = firstShelfTracks.isNotEmpty() || likedCount > 0
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = if (isWideTablet) 24.dp else 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Clean Spotify / YT Music style Top Header
@@ -179,39 +190,118 @@ fun HomeScreen(
             }
         }
 
-        // Daily Mix card (manga panel). Dismiss with ✕ → hidden until tomorrow.
-        item(key = "manga_hero") {
-            val heroTracks = shelves.firstOrNull()?.items.orEmpty()
-            val today = remember { java.time.LocalDate.now() }
-            val mixIsCurrent = currentTrack != null && heroTracks.any { it.id == currentTrack.id }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showDailyMix && dailyMixDismissedDay != today.toEpochDay(),
-                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
-            ) {
-            MangaHeroBanner(
-                eyebrow = "Daily Mix • " + today.format(
-                    java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
-                ),
-                onDismiss = onDismissDailyMix,
-                title = "Your daily mix",
-                subtitle = if (heroTracks.isNotEmpty()) {
-                    heroTracks.take(3).joinToString(" • ") { it.artist }
-                } else {
-                    "Songs picked for your taste"
-                },
-                actionLabel = when {
-                    mixIsCurrent && isPlaying -> "❚❚  Pause"
-                    mixIsCurrent -> "▶  Resume"
-                    else -> "▶  Play mix"
-                },
-                onAction = {
-                    when {
-                        mixIsCurrent -> onTogglePlayPause()
-                        heroTracks.isNotEmpty() -> onPlayTrack(heroTracks.first(), heroTracks)
-                        else -> onRefresh()
+        if (isWideTablet && dailyMixVisible && hasQuickPicks) {
+            // Wide / Tablet layout: place Daily Mix banner beside Quick picks grid cleanly
+            item(key = "wide_hero_and_quick") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(0.9f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MangaSectionTitle(text = "Featured for you")
+                        MangaHeroBanner(
+                            eyebrow = "Daily Mix • " + today.format(
+                                java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
+                            ),
+                            onDismiss = onDismissDailyMix,
+                            title = "Your daily mix",
+                            subtitle = if (heroTracks.isNotEmpty()) {
+                                heroTracks.take(3).joinToString(" • ") { it.artist }
+                            } else {
+                                "Songs picked for your taste"
+                            },
+                            actionLabel = when {
+                                mixIsCurrent && isPlaying -> "❚❚  Pause"
+                                mixIsCurrent -> "▶  Resume"
+                                else -> "▶  Play mix"
+                            },
+                            onAction = {
+                                when {
+                                    mixIsCurrent -> onTogglePlayPause()
+                                    heroTracks.isNotEmpty() -> onPlayTrack(heroTracks.first(), heroTracks)
+                                    else -> onRefresh()
+                                }
+                            }
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1.1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MangaSectionTitle(text = "Quick picks")
+                        val tiles: List<YuriTrack?> = listOf<YuriTrack?>(null) + firstShelfTracks.take(5)
+                        val pairs = tiles.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pairs.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowItems.forEach { track ->
+                                        if (track == null) {
+                                            LikedSongsGridCard(
+                                                count = likedCount,
+                                                onClick = onOpenLiked,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        } else {
+                                            QuickPickGridCard(
+                                                track = track,
+                                                isCurrent = currentTrack?.id == track.id,
+                                                onClick = {
+                                                    if (currentTrack?.id == track.id) onTogglePlayPause()
+                                                    else onPlayTrack(track, null)
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    if (rowItems.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            )
+            }
+        } else {
+            // Daily Mix card (manga panel). Dismiss with ✕ → hidden until tomorrow.
+            item(key = "manga_hero") {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = dailyMixVisible,
+                    exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+                ) {
+                    MangaHeroBanner(
+                        eyebrow = "Daily Mix • " + today.format(
+                            java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
+                        ),
+                        onDismiss = onDismissDailyMix,
+                        title = "Your daily mix",
+                        subtitle = if (heroTracks.isNotEmpty()) {
+                            heroTracks.take(3).joinToString(" • ") { it.artist }
+                        } else {
+                            "Songs picked for your taste"
+                        },
+                        actionLabel = when {
+                            mixIsCurrent && isPlaying -> "❚❚  Pause"
+                            mixIsCurrent -> "▶  Resume"
+                            else -> "▶  Play mix"
+                        },
+                        onAction = {
+                            when {
+                                mixIsCurrent -> onTogglePlayPause()
+                                heroTracks.isNotEmpty() -> onPlayTrack(heroTracks.first(), heroTracks)
+                                else -> onRefresh()
+                            }
+                        },
+                        modifier = if (isWideTablet) Modifier.widthIn(max = 560.dp) else Modifier
+                    )
+                }
             }
         }
 
@@ -237,18 +327,18 @@ fun HomeScreen(
             }
         }
 
-        // Spotify-style 2-Column "Jump Back In / Quick Picks" Grid from first shelf
-        val firstShelfTracks = shelves.firstOrNull()?.items.orEmpty()
-        if (firstShelfTracks.isNotEmpty() || likedCount > 0) {
+        // Spotify-style "Jump Back In / Quick Picks" Grid when not already shown alongside Daily Mix
+        if (!(isWideTablet && dailyMixVisible) && hasQuickPicks) {
             item(key = "quick_grid_header") {
                 MangaSectionTitle(text = "Quick picks")
             }
             item(key = "quick_grid_body") {
                 // null = the pinned "Liked Songs" tile (Spotify puts it first)
+                val cols = if (isWideTablet) 3 else 2
                 val tiles: List<YuriTrack?> = listOf<YuriTrack?>(null) + firstShelfTracks.take(5)
-                val pairs = tiles.chunked(2)
+                val rows = tiles.chunked(cols)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pairs.forEach { rowItems ->
+                    rows.forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -272,7 +362,7 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                            if (rowItems.size == 1) {
+                            repeat(cols - rowItems.size) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
@@ -283,7 +373,7 @@ fun HomeScreen(
 
         // Remaining Shelves as Spotify / YT Music Horizontal Carousels + Lists + Artists
         shelves.forEachIndexed { index, shelf ->
-            val displayItems = if (index == 0) shelf.items.drop(6) else shelf.items
+            val displayItems = if (index == 0) shelf.items.drop(5) else shelf.items
             if (displayItems.isEmpty() && shelf.playlists.isEmpty() && shelf.artists.isEmpty()) return@forEachIndexed
 
             item(key = "shelf_header_$index") {
@@ -333,15 +423,40 @@ fun HomeScreen(
 
             if (displayItems.isNotEmpty()) {
                 if (index == 0) {
-                    items(displayItems.take(6), key = { "qp_extra_${it.id}" }) { track ->
-                        TrackRowItem(
-                            track = track,
-                            isCurrent = currentTrack?.id == track.id,
-                            isLiked = track.id in likedIds,
-                            onPlay = { onPlayTrack(track, null) },
-                            onToggleLike = { onToggleLike(track) },
-                            onMoreClick = { onTrackOptions(track) }
-                        )
+                    if (isWideTablet) {
+                        val extraRows = displayItems.take(6).chunked(2)
+                        items(extraRows, key = { row -> "qp_extra_row_${row.first().id}" }) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                pair.forEach { track ->
+                                    TrackRowItem(
+                                        track = track,
+                                        isCurrent = currentTrack?.id == track.id,
+                                        isLiked = track.id in likedIds,
+                                        onPlay = { onPlayTrack(track, null) },
+                                        onToggleLike = { onToggleLike(track) },
+                                        onMoreClick = { onTrackOptions(track) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    } else {
+                        items(displayItems.take(6), key = { "qp_extra_${it.id}" }) { track ->
+                            TrackRowItem(
+                                track = track,
+                                isCurrent = currentTrack?.id == track.id,
+                                isLiked = track.id in likedIds,
+                                onPlay = { onPlayTrack(track, null) },
+                                onToggleLike = { onToggleLike(track) },
+                                onMoreClick = { onTrackOptions(track) }
+                            )
+                        }
                     }
                 } else {
                     item(key = "shelf_row_$index") {
@@ -379,6 +494,7 @@ fun HomeScreen(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
     }
 }
 
@@ -463,8 +579,9 @@ private fun TrackCarouselCard(
     onClick: () -> Unit
 ) {
     val p = LocalYuriPalette.current
+    val isMv = track.isVideo
     BrutalistBox(
-        modifier = Modifier.width(144.dp),
+        modifier = Modifier.width(if (isMv) 204.dp else 144.dp),
         backgroundColor = Color.Transparent,
         cornerRadius = 8.dp,
         onClick = onClick
@@ -473,7 +590,7 @@ private fun TrackCarouselCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(144.dp)
+                    .height(if (isMv) 115.dp else 144.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(p.surfaceElevated)
             ) {
@@ -484,6 +601,20 @@ private fun TrackCarouselCard(
                     modifier = Modifier.fillMaxSize()
                 )
                 if (isCurrent) NowPlayingOverlay(Modifier.matchParentSize())
+                if (isMv) {
+                    Text(
+                        text = if (track.isGeneralVideo) "YT" else "MV",
+                        color = if (track.isGeneralVideo) Color.White else p.onAccent,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (track.isGeneralVideo) Color(0xCCFF0000) else p.accent)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(

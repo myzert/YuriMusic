@@ -34,21 +34,35 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -57,9 +71,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -67,6 +84,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -77,9 +95,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +110,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yurimusic.data.model.YuriTrack
@@ -100,15 +125,16 @@ import com.yurimusic.ui.screens.OnboardingScreen
 import com.yurimusic.ui.screens.PlaylistScreen
 import com.yurimusic.ui.screens.SearchScreen
 import com.yurimusic.ui.screens.SettingsScreen
+import com.yurimusic.ui.screens.VideosScreen
 import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.ui.theme.YuriColors
 import com.yurimusic.ui.theme.YuriMusicTheme
 import com.yurimusic.ui.viewmodel.MainViewModel
 
-private enum class MainTab(val label: String) {
+private enum class MainTab(val label: String, val railLabel: String = label) {
     HOME("Home"),
     SEARCH("Search"),
-    PLAYLIST("Library")
+    PLAYLIST("Your Library", "Library")
 }
 
 class MainActivity : ComponentActivity() {
@@ -120,6 +146,8 @@ class MainActivity : ComponentActivity() {
     private val pendingDeepLink = mutableStateOf<String?>(null)
     /** Set when the "update available" notification is tapped. */
     private val pendingOpenUpdate = mutableStateOf(false)
+    /** Set when the home-screen widget play button cold-opens the app. */
+    private val pendingWidgetResume = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -168,7 +196,9 @@ class MainActivity : ComponentActivity() {
                             pendingLink = pendingDeepLink.value,
                             onConsumeLink = { pendingDeepLink.value = null },
                             openUpdate = pendingOpenUpdate.value,
-                            onConsumeOpenUpdate = { pendingOpenUpdate.value = false }
+                            onConsumeOpenUpdate = { pendingOpenUpdate.value = false },
+                            widgetResume = pendingWidgetResume.value,
+                            onConsumeWidgetResume = { pendingWidgetResume.value = false }
                         )
                         var showSplash by remember { mutableStateOf(!splashShown) }
                         if (showSplash) {
@@ -196,6 +226,11 @@ class MainActivity : ComponentActivity() {
 
     private fun extractDeepLink(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(com.yurimusic.widget.YuriMusicWidgetProvider.EXTRA_WIDGET_RESUME_PLAY, false)) {
+            intent.removeExtra(com.yurimusic.widget.YuriMusicWidgetProvider.EXTRA_WIDGET_RESUME_PLAY)
+            pendingWidgetResume.value = true
+            return
+        }
         if (intent.getBooleanExtra(com.yurimusic.update.UpdateManager.EXTRA_OPEN_UPDATE, false)) {
             intent.removeExtra(com.yurimusic.update.UpdateManager.EXTRA_OPEN_UPDATE)
             pendingOpenUpdate.value = true
@@ -220,7 +255,9 @@ private fun YuriMusicRoot(
     pendingLink: String?,
     onConsumeLink: () -> Unit,
     openUpdate: Boolean = false,
-    onConsumeOpenUpdate: () -> Unit = {}
+    onConsumeOpenUpdate: () -> Unit = {},
+    widgetResume: Boolean = false,
+    onConsumeWidgetResume: () -> Unit = {}
 ) {
     val p = LocalYuriPalette.current
     val context = LocalContext.current
@@ -232,6 +269,12 @@ private fun YuriMusicRoot(
         if (openUpdate) {
             vm.openUpdatePopup()
             onConsumeOpenUpdate()
+        }
+    }
+    LaunchedEffect(widgetResume) {
+        if (widgetResume) {
+            vm.resumeFromWidget()
+            onConsumeWidgetResume()
         }
     }
     if (showUpdatePopup) {
@@ -285,6 +328,24 @@ private fun YuriMusicRoot(
     val pauseForOtherApps by vm.pauseForOtherApps.collectAsState()
     val keepScreenOn by vm.keepScreenOn.collectAsState()
     val phoneEffects by vm.phoneEffects.collectAsState()
+    val enableMusicVideos by vm.enableMusicVideos.collectAsState()
+    val enableGeneralYtVideo by vm.enableGeneralYtVideo.collectAsState()
+    val autoVideoForMv by vm.autoVideoForMv.collectAsState()
+    val separateVideoHistory by vm.separateVideoHistory.collectAsState()
+    val autoResumeOnLaunch by vm.autoResumeOnLaunch.collectAsState()
+    val recentUrls by vm.recentUrls.collectAsState()
+
+    val clipboard = LocalClipboardManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
+                vm.persistPlaybackSnapshot()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val searchQuery by vm.searchQuery.collectAsState()
     val searchFilter by vm.searchFilter.collectAsState()
@@ -298,9 +359,14 @@ private fun YuriMusicRoot(
     val historyTracks by vm.historyTracks.collectAsState()
     val openedPlaylist by vm.openedPlaylist.collectAsState()
     val isPlaylistLoading by vm.isPlaylistLoading.collectAsState()
+    val isEnhancingPlaylist by vm.isEnhancingPlaylist.collectAsState()
+    val libraryGridMode by vm.libraryGridMode.collectAsState()
+    val librarySort by vm.librarySort.collectAsState()
 
     val currentTrack by vm.currentTrack.collectAsState()
     val queue by vm.queue.collectAsState()
+    val playSourceLabel by vm.playSourceLabel.collectAsState()
+    val playSourceSubtitle by vm.playSourceSubtitle.collectAsState()
     val currentIndex by vm.currentIndex.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
     val isBuffering by vm.isBuffering.collectAsState()
@@ -323,6 +389,10 @@ private fun YuriMusicRoot(
     val syncedLyrics by vm.syncedLyrics.collectAsState()
     val lyricsText by vm.lyricsText.collectAsState()
     val isLyricsLoading by vm.isLyricsLoading.collectAsState()
+    val videoSubtitles by vm.videoSubtitles.collectAsState()
+    val selectedSubtitleTrack by vm.selectedSubtitleTrack.collectAsState()
+    val subtitleCues by vm.subtitleCues.collectAsState()
+    val isSubtitlesLoading by vm.isSubtitlesLoading.collectAsState()
     val errorBanner by vm.errorBanner.collectAsState()
 
     val likedIds = remember(likedTracks) { likedTracks.map { it.id }.toSet() }
@@ -388,6 +458,11 @@ private fun YuriMusicRoot(
             syncedLyrics = syncedLyrics,
             lyricsText = lyricsText,
             isLyricsLoading = isLyricsLoading,
+            videoSubtitles = videoSubtitles,
+            selectedSubtitleTrack = selectedSubtitleTrack,
+            subtitleCues = subtitleCues,
+            isSubtitlesLoading = isSubtitlesLoading,
+            onSelectSubtitleTrack = vm::selectVideoSubtitle,
             isLiked = track.id in likedIds,
             exoPlayer = vm.getExoPlayer(),
             onCollapse = { isPlayerExpanded = false },
@@ -420,7 +495,12 @@ private fun YuriMusicRoot(
             keepScreenOn = keepScreenOn,
             onOpenDevices = { showDevicePicker = true },
             outputName = outputName,
-            openQueueSignal = openQueueSignal
+            openQueueSignal = openQueueSignal,
+            onShuffleQueue = vm::shuffleUpcomingQueue,
+            onClearQueue = vm::clearUpcomingQueue,
+            allowVideoSwitch = enableMusicVideos || enableGeneralYtVideo,
+            playSourceLabel = playSourceLabel,
+            playSourceSubtitle = playSourceSubtitle
         )
         if (showDevicePicker) {
             com.yurimusic.ui.components.DevicePickerSheet(
@@ -429,107 +509,260 @@ private fun YuriMusicRoot(
             )
         }
     } else {
-        Scaffold(
-            containerColor = p.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(p.background)
-                ) {
-                    if (errorBanner != null) {
-                        Row(
+        val navTabs = remember {
+            listOf(
+                Triple(MainTab.HOME, R.drawable.ic_sp_home, R.drawable.ic_sp_home_active),
+                Triple(MainTab.SEARCH, R.drawable.ic_sp_search, R.drawable.ic_sp_search_active),
+                Triple(MainTab.PLAYLIST, R.drawable.ic_sp_library, R.drawable.ic_sp_library_active)
+            )
+        }
+        val onSelectNavTab: (MainTab) -> Unit = { tab ->
+            vm.closeArtistProfile()
+            showSettings = false
+            if (tab == MainTab.PLAYLIST && activeTab == MainTab.PLAYLIST) {
+                libraryCollection = null
+                vm.closeOpenedPlaylist()
+            }
+            activeTab = tab
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isLandscape = maxWidth > maxHeight
+            val useNavRail = maxWidth >= 600.dp || (isLandscape && maxWidth >= 480.dp)
+            val isCompactHeight = maxHeight < 480.dp
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useNavRail) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .background(p.surface.copy(alpha = 0.96f))
+                            .windowInsetsPadding(
+                                WindowInsets.systemBars
+                                    .union(WindowInsets.displayCutout)
+                                    .only(WindowInsetsSides.Start + WindowInsetsSides.Top + WindowInsetsSides.Bottom)
+                            )
+                            .width(if (isCompactHeight) 74.dp else 84.dp)
+                            .padding(
+                                vertical = if (isCompactHeight) 8.dp else 14.dp,
+                                horizontal = 6.dp
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 10.dp)
+                        ) {
+                            navTabs.forEach { (tab, iconRes, activeIconRes) ->
+                                val selected = activeTab == tab && openedArtist == null && !showSettings
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (selected) p.accent.copy(alpha = if (p.isLight) 0.22f else 0.16f)
+                                            else androidx.compose.ui.graphics.Color.Transparent
+                                        )
+                                        .clickable { onSelectNavTab(tab) }
+                                        .padding(
+                                            vertical = if (isCompactHeight) 6.dp else 10.dp,
+                                            horizontal = 4.dp
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        painter = painterResource(if (selected) activeIconRes else iconRes),
+                                        contentDescription = tab.label,
+                                        tint = if (selected) (if (p.isLight) p.ink else p.accent) else p.muted,
+                                        modifier = Modifier.size(if (isCompactHeight) 20.dp else 22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
+                                    Text(
+                                        text = tab.railLabel,
+                                        color = if (selected) p.ink else p.muted,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(p.alertRed)
-                                .clickable { vm.clearError() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (showSettings) p.accent.copy(alpha = if (p.isLight) 0.22f else 0.16f)
+                                    else androidx.compose.ui.graphics.Color.Transparent
+                                )
+                                .clickable { showSettings = !showSettings }
+                                .padding(
+                                    vertical = if (isCompactHeight) 6.dp else 10.dp,
+                                    horizontal = 4.dp
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                text = errorBanner ?: "",
-                                color = YuriColors.PureBlack,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = if (showSettings) (if (p.isLight) p.ink else p.accent) else p.muted,
+                                modifier = Modifier.size(if (isCompactHeight) 20.dp else 22.dp)
                             )
+                            Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
                             Text(
-                                text = "Dismiss",
-                                color = YuriColors.PureBlack,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
+                                text = "Settings",
+                                color = if (showSettings) p.ink else p.muted,
+                                fontWeight = if (showSettings) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-
-                    currentTrack?.let { track ->
-                        MiniPlayerBar(
-                            track = track,
-                            isPlaying = isPlaying,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            modeLabel = playerMode.label,
-                            onExpand = { isPlayerExpanded = true },
-                            onTogglePlayPause = vm::togglePlayPause,
-                            onNext = vm::playNext
-                        )
-                    }
-
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(p.background.copy(alpha = 0.97f))
-                            .navigationBarsPadding()
-                            .padding(top = 6.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf(
-                            MainTab.HOME to Icons.Default.Home,
-                            MainTab.SEARCH to Icons.Default.Search,
-                            MainTab.PLAYLIST to Icons.Default.LibraryMusic
-                        ).forEach { (tab, icon) ->
-                            val selected = activeTab == tab && openedArtist == null && !showSettings
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        // Clicking Home/Search/Library always exits Artist Profile & Settings immediately!
-                                        vm.closeArtistProfile()
-                                        showSettings = false
-                                        if (tab == MainTab.PLAYLIST && activeTab == MainTab.PLAYLIST) {
-                                            libraryCollection = null
-                                            vm.closeOpenedPlaylist()
-                                        }
-                                        activeTab = tab
+                            .fillMaxHeight()
+                            .width(1.dp)
+                            .background(p.border)
+                    )
+                }
+
+                Scaffold(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    containerColor = p.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (useNavRail) {
+                                        Modifier
+                                            .windowInsetsPadding(
+                                                WindowInsets.navigationBars
+                                                    .union(WindowInsets.displayCutout)
+                                                    .only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
+                                            )
+                                            .then(
+                                                if (currentTrack != null || errorBanner != null) {
+                                                    Modifier.padding(bottom = 4.dp)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                    } else {
+                                        Modifier.windowInsetsPadding(
+                                            WindowInsets.navigationBars
+                                                .union(WindowInsets.displayCutout)
+                                                .only(WindowInsetsSides.Horizontal)
+                                        )
                                     }
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = if (selected) (if (p.isLight) p.ink else p.accent) else p.muted,
-                                    modifier = Modifier.size(24.dp)
                                 )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = tab.label,
-                                    color = if (selected) p.ink else p.muted,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 11.sp
-                                )
+                                .background(if (useNavRail) androidx.compose.ui.graphics.Color.Transparent else p.background),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (errorBanner != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(p.alertRed)
+                                        .clickable { vm.clearError() }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = errorBanner ?: "",
+                                        color = YuriColors.PureBlack,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = "Dismiss",
+                                        color = YuriColors.PureBlack,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+
+                            currentTrack?.let { track ->
+                                Box(
+                                    modifier = if (useNavRail) Modifier.widthIn(max = 760.dp) else Modifier.fillMaxWidth()
+                                ) {
+                                    MiniPlayerBar(
+                                        track = track,
+                                        isPlaying = isPlaying,
+                                        isBuffering = isBuffering,
+                                        isLiked = track.id in likedIds,
+                                        positionMs = positionMs,
+                                        durationMs = durationMs,
+                                        modeLabel = playerMode.label,
+                                        onExpand = { isPlayerExpanded = true },
+                                        onToggleLike = { vm.toggleLike(track) },
+                                        onTogglePlayPause = vm::togglePlayPause,
+                                        onNext = vm::playNext,
+                                        onPrevious = vm::playPrevious
+                                    )
+                                }
+                            }
+
+                            if (!useNavRail) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(p.background.copy(alpha = 0.97f))
+                                        .windowInsetsPadding(
+                                            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+                                        )
+                                        .padding(top = 6.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    navTabs.forEach { (tab, iconRes, activeIconRes) ->
+                                        val selected = activeTab == tab && openedArtist == null && !showSettings
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onSelectNavTab(tab) }
+                                                .padding(vertical = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(if (selected) activeIconRes else iconRes),
+                                                contentDescription = tab.label,
+                                                tint = if (selected) (if (p.isLight) p.ink else p.accent) else p.muted,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = tab.label,
+                                                color = if (selected) p.ink else p.muted,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        ) { innerPadding ->
+                ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.displayCutout)
+                            .only(if (useNavRail) WindowInsetsSides.End else WindowInsetsSides.Horizontal)
+                    )
                     // Channel header draws edge-to-edge behind the status bar (Spotify-style)
                     .then(
                         if (showSettings || openedArtist == null) Modifier.statusBarsPadding()
@@ -555,6 +788,11 @@ private fun YuriMusicRoot(
                             pauseForOtherApps = pauseForOtherApps,
                             keepScreenOn = keepScreenOn,
                             phoneEffects = phoneEffects,
+                            enableMusicVideos = enableMusicVideos,
+                            enableGeneralYtVideo = enableGeneralYtVideo,
+                            autoVideoForMv = autoVideoForMv,
+                            separateVideoHistory = separateVideoHistory,
+                            autoResumeOnLaunch = autoResumeOnLaunch,
                             updateState = updateState,
                             autoCheckUpdates = autoCheckUpdates,
                             updateNotifications = updateNotifications
@@ -581,6 +819,12 @@ private fun YuriMusicRoot(
                             onClearListeningHistory = vm::clearListeningHistory,
                             audioSessionId = { vm.getExoPlayer()?.audioSessionId },
                             onSetPhoneEffects = vm::setPhoneEffects,
+                            onSetEnableMusicVideos = vm::setEnableMusicVideos,
+                            onSetEnableGeneralYtVideo = vm::setEnableGeneralYtVideo,
+                            onSetAutoVideoForMv = vm::setAutoVideoForMv,
+                            onSetSeparateVideoHistory = vm::setSeparateVideoHistory,
+                            onSetAutoResumeOnLaunch = vm::setAutoResumeOnLaunch,
+                            onClearVideoHistory = vm::clearVideoHistory,
                             onCheckForUpdates = { vm.checkForUpdates(manual = true) },
                             onOpenUpdate = vm::openUpdatePopup,
                             onSetAutoCheckUpdates = vm::setAutoCheckUpdates,
@@ -602,7 +846,14 @@ private fun YuriMusicRoot(
                         onBack = vm::closeArtistProfile,
                         onToggleFollow = { vm.toggleFollowArtist(artistProfile) },
                         onLoadAllSongs = { vm.loadAllArtistSongs(artistProfile) },
-                        onPlayTrack = { track, list -> vm.playTrack(track, list) },
+                        onPlayTrack = { track, list ->
+                            vm.playTrack(
+                                track,
+                                list,
+                                sourceLabel = "PLAYING FROM ARTIST",
+                                sourceSubtitle = artistProfile.name
+                            )
+                        },
                         onOpenPlaylist = { pl ->
                             vm.closeArtistProfile()
                             libraryCollection = null
@@ -623,7 +874,18 @@ private fun YuriMusicRoot(
                             likedIds = likedIds,
                             onSelectMood = vm::selectMood,
                             onRefresh = vm::loadHome,
-                            onPlayTrack = { track, list -> vm.playTrack(track, list) },
+                            onPlayTrack = { track, list ->
+                                vm.playTrack(
+                                    track,
+                                    list,
+                                    sourceLabel = if (selectedMood != null) {
+                                        "PLAYING FROM ${selectedMood!!.label.uppercase()}"
+                                    } else {
+                                        "PLAYING FROM HOME"
+                                    },
+                                    sourceSubtitle = track.artist
+                                )
+                            },
                             onOpenPlaylist = { pl ->
                                 libraryCollection = null
                                 vm.openPlaylist(pl)
@@ -658,7 +920,11 @@ private fun YuriMusicRoot(
                             onSelectFilter = vm::setSearchFilter,
                             onPlayTrack = { track ->
                                 vm.rememberSearchQuery()
-                                vm.playTrack(track)
+                                vm.playTrack(
+                                    track,
+                                    sourceLabel = "PLAYING FROM SEARCH",
+                                    sourceSubtitle = searchQuery.trim().ifBlank { track.artist }
+                                )
                             },
                             onOpenPlaylist = { pl ->
                                 vm.rememberSearchQuery()
@@ -675,9 +941,15 @@ private fun YuriMusicRoot(
                             isPlaying = isPlaying,
                             onRemoveHistory = vm::removeSearchHistoryItem,
                             onClearHistory = vm::clearSearchHistory,
-                            onPlayVideoUrl = { url, onDone ->
-                                vm.playVideoFromUrl(url) { ok, msg ->
-                                    if (ok) isPlayerExpanded = true
+                            enableMusicVideos = enableMusicVideos,
+                            enableGeneralYtVideo = enableGeneralYtVideo,
+                            recentUrls = recentUrls,
+                            onOpenOrImportUrl = { url ->
+                                vm.handleIncomingLink(url) { activeTab = MainTab.PLAYLIST }
+                            },
+                            onPlayVideoUrl = { url, preferVideo, onDone ->
+                                vm.playVideoFromUrl(url, preferVideo = preferVideo) { ok, msg ->
+                                    if (ok && preferVideo) isPlayerExpanded = true
                                     onDone(ok, msg)
                                 }
                             }
@@ -687,22 +959,50 @@ private fun YuriMusicRoot(
                             localPlaylists = localPlaylists,
                             likedTracks = likedTracks,
                             historyTracks = historyTracks,
+                            followedArtists = followedArtists,
                             openedPlaylist = openedPlaylist,
                             isPlaylistLoading = isPlaylistLoading,
                             isImportingPlaylist = isImportingPlaylist,
+                            isEnhancingPlaylist = isEnhancingPlaylist,
+                            libraryGridMode = libraryGridMode,
+                            librarySort = librarySort,
                             currentTrack = currentTrack,
                             likedIds = likedIds,
                             onCreatePlaylist = vm::createPlaylist,
                             onUpdatePlaylistMetadata = vm::updatePlaylistMetadata,
                             onImportPlaylistUrl = vm::importPlaylistFromUrl,
+                            onGenerateSmartPlaylist = vm::generateSmartPlaylist,
                             onDeletePlaylist = vm::deletePlaylist,
+                            onTogglePinPlaylist = vm::togglePinPlaylist,
+                            onDuplicatePlaylist = vm::duplicatePlaylist,
+                            onEnhancePlaylist = vm::enhancePlaylist,
+                            onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                            onRemoveTrackFromPlaylist = vm::removeTrackFromPlaylist,
+                            onQuickSearchSongs = vm::quickSearchSongs,
+                            onToggleGridMode = vm::toggleLibraryGridMode,
+                            onSelectLibrarySort = vm::setLibrarySort,
+                            onOpenArtist = { art -> vm.openArtistProfile(art.name, art.browseId) },
                             onOpenSettings = { showSettings = true },
                             onOpenPlaylist = {
                                 libraryCollection = null
                                 vm.openPlaylist(it)
                             },
                             onClosePlaylist = vm::closeOpenedPlaylist,
-                            onPlayTrack = { track, list -> vm.playTrack(track, list) },
+                            onPlayTrack = { track, list ->
+                                val srcLabel = when {
+                                    openedPlaylist != null -> "PLAYING FROM PLAYLIST"
+                                    libraryCollection == com.yurimusic.ui.screens.COLLECTION_LIKED -> "PLAYING FROM LIKED SONGS"
+                                    libraryCollection == com.yurimusic.ui.screens.COLLECTION_HISTORY -> "PLAYING FROM RECENTS"
+                                    else -> "PLAYING FROM YOUR LIBRARY"
+                                }
+                                val srcSub = when {
+                                    openedPlaylist != null -> openedPlaylist!!.title
+                                    libraryCollection == com.yurimusic.ui.screens.COLLECTION_LIKED -> "Liked Songs"
+                                    libraryCollection == com.yurimusic.ui.screens.COLLECTION_HISTORY -> "Recently Played"
+                                    else -> track.artist
+                                }
+                                vm.playTrack(track, list, sourceLabel = srcLabel, sourceSubtitle = srcSub)
+                            },
                             onToggleLike = vm::toggleLike,
                             onTrackOptions = { optionsTrack = it },
                             isPlaying = isPlaying,
@@ -712,6 +1012,8 @@ private fun YuriMusicRoot(
                         )
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -747,10 +1049,33 @@ private fun YuriMusicRoot(
             },
             onGoToArtist = {
                 isPlayerExpanded = false
-                vm.openArtistProfile(track.artist)
+                vm.openArtistProfile(track.artist, track.artistBrowseId)
+            },
+            onPlayAsVideo = if (enableMusicVideos || enableGeneralYtVideo) {
+                {
+                    vm.playAsVideo(track)
+                    isPlayerExpanded = true
+                }
+            } else null,
+            onStartRadio = {
+                vm.startSongRadio(track)
+                android.widget.Toast.makeText(context, "Starting song radio", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onCopyLink = {
+                val shareUrl = when {
+                    track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
+                    track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
+                    else -> "https://music.youtube.com/watch?v=${track.id}"
+                }
+                clipboard.setText(AnnotatedString(shareUrl))
+                android.widget.Toast.makeText(context, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
             },
             onShare = {
-                val shareUrl = "https://music.youtube.com/watch?v=${track.id}"
+                val shareUrl = when {
+                    track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
+                    track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
+                    else -> "https://music.youtube.com/watch?v=${track.id}"
+                }
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$shareUrl")
@@ -793,12 +1118,16 @@ private fun OptionRow(
 private fun MiniPlayerBar(
     track: YuriTrack,
     isPlaying: Boolean,
+    isBuffering: Boolean,
+    isLiked: Boolean,
     positionMs: Long,
     durationMs: Long,
     modeLabel: String,
     onExpand: () -> Unit,
+    onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onPrevious: () -> Unit
 ) {
     val p = LocalYuriPalette.current
     val progress = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
@@ -807,12 +1136,25 @@ private fun MiniPlayerBar(
         fallback = p.surfaceElevated,
         isLight = p.isLight
     )
+    var dragAccumulator by remember(track.id) { mutableStateOf(0f) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(cardColor)
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccumulator = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
+                    onDragEnd = {
+                        if (dragAccumulator < -90f) onNext()
+                        else if (dragAccumulator > 90f) onPrevious()
+                        dragAccumulator = 0f
+                    },
+                    onDragCancel = { dragAccumulator = 0f }
+                )
+            }
             .clickable { onExpand() }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -848,40 +1190,68 @@ private fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (modeLabel.isNotBlank()) "${track.artist} • $modeLabel" else track.artist,
+                        text = buildString {
+                            append(track.artist)
+                            if (track.isGeneralVideo) append(" • YT VIDEO")
+                            else if (modeLabel.isNotBlank()) append(" • $modeLabel")
+                        },
                         color = p.muted,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = p.ink,
-                        modifier = Modifier.size(28.dp)
+                        painter = painterResource(if (isLiked) R.drawable.ic_sp_check_circle else R.drawable.ic_sp_plus_circle),
+                        contentDescription = if (isLiked) "Liked" else "Save",
+                        tint = if (isLiked) p.accent else p.ink.copy(alpha = 0.8f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(color = p.ink, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(
+                            painter = painterResource(if (isPlaying) R.drawable.ic_sp_pause else R.drawable.ic_sp_play),
+                            contentDescription = "Play/Pause",
+                            tint = p.ink,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
                     Icon(
-                        imageVector = Icons.Default.SkipNext,
+                        painter = painterResource(R.drawable.ic_sp_skip_next),
                         contentDescription = "Next",
                         tint = p.ink,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                color = if (p.isLight) p.ink else p.accent,
-                trackColor = p.ink.copy(alpha = 0.15f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(1.dp))
-            )
+            if (isBuffering) {
+                LinearProgressIndicator(
+                    color = if (p.isLight) p.ink else p.accent,
+                    trackColor = p.ink.copy(alpha = 0.15f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = if (p.isLight) p.ink else p.accent,
+                    trackColor = p.ink.copy(alpha = 0.15f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                )
+            }
             Spacer(modifier = Modifier.height(2.dp))
         }
     }

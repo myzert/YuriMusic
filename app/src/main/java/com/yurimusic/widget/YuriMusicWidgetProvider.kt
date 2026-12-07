@@ -28,7 +28,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
 import android.widget.RemoteViews
 import androidx.media3.common.Player
 import coil.imageLoader
@@ -120,16 +122,17 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_LIKE = "com.yurimusic.WIDGET_LIKE"
         const val ACTION_WIDGET_SHUFFLE = "com.yurimusic.WIDGET_SHUFFLE"
         const val ACTION_WIDGET_REPEAT = "com.yurimusic.WIDGET_REPEAT"
+        const val EXTRA_WIDGET_RESUME_PLAY = "com.yurimusic.EXTRA_WIDGET_RESUME_PLAY"
 
         private const val PREFS = "yuri_widget"
         private const val DEFAULT_BG = 0xFF2A2A2A.toInt()
         private const val LIKED_TINT = 0xFF1ED760.toInt()
 
-        /** Below this height (dp) the slim one-row layout is used. */
-        private const val SLIM_MAX_HEIGHT_DP = 100
+        /** Below this height (dp) the slim one-row layout is used (covers 4x1 and 5x1 widgets). */
+        private const val SLIM_MAX_HEIGHT_DP = 104
 
         /** Below this width (dp) the square cover layout is used. */
-        private const val SQUARE_MAX_WIDTH_DP = 230
+        private const val SQUARE_MAX_WIDTH_DP = 220
 
         // Playback position lives in memory only (it changes every second).
         @Volatile private var positionMs: Long = 0L
@@ -202,10 +205,25 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             durationMs = duration.coerceAtLeast(0L)
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, YuriMusicWidgetProvider::class.java))
-            for (id in ids) {
-                val views = RemoteViews(context.packageName, layoutFor(sizeOf(manager, id)))
-                bindProgress(views)
-                manager.partiallyUpdateAppWidget(id, views)
+            if (ids.isEmpty()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val slim = RemoteViews(context.packageName, R.layout.widget_yuri_music_small).also { bindProgress(it) }
+                val square = RemoteViews(context.packageName, R.layout.widget_yuri_music_square).also { bindProgress(it) }
+                val large = RemoteViews(context.packageName, R.layout.widget_yuri_music).also { bindProgress(it) }
+                val responsive = RemoteViews(
+                    mapOf(
+                        SizeF(110f, 48f) to slim,
+                        SizeF(110f, 108f) to square,
+                        SizeF(220f, 108f) to large
+                    )
+                )
+                for (id in ids) manager.partiallyUpdateAppWidget(id, responsive)
+            } else {
+                for (id in ids) {
+                    val views = RemoteViews(context.packageName, layoutFor(sizeOf(manager, id)))
+                    bindProgress(views)
+                    manager.partiallyUpdateAppWidget(id, views)
+                }
             }
         }
 
@@ -254,10 +272,10 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
 
         private fun sizeOf(manager: AppWidgetManager, widgetId: Int): Size {
             val opts = manager.getAppWidgetOptions(widgetId) ?: return Size.LARGE
-            // Portrait home screens: width = MIN_WIDTH, height = MAX_HEIGHT.
+            // Prefer MIN_HEIGHT on portrait launchers so 4x1 / 5x1 rows select SLIM instead of LARGE!
             val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-            val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-                .takeIf { it > 0 } ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+                .takeIf { it > 0 } ?: opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
             return when {
                 h in 1 until SLIM_MAX_HEIGHT_DP -> Size.SLIM
                 w in 1 until SQUARE_MAX_WIDTH_DP -> Size.SQUARE
@@ -271,14 +289,12 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
             Size.LARGE -> R.layout.widget_yuri_music
         }
 
-        private fun pushViews(
+        private fun buildRemoteViewsForSize(
             context: Context,
-            manager: AppWidgetManager,
-            widgetId: Int,
+            size: Size,
             state: WidgetState,
             art: Bitmap?
-        ) {
-            val size = sizeOf(manager, widgetId)
+        ): RemoteViews {
             val views = RemoteViews(context.packageName, layoutFor(size))
             bindProgress(views)
             views.setTextViewText(R.id.widget_track_title, state.title)
@@ -297,18 +313,31 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
                 Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+            val resumePlayIntent = PendingIntent.getActivity(
+                context,
+                10,
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(EXTRA_WIDGET_RESUME_PLAY, true)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent)
             views.setOnClickPendingIntent(R.id.widget_art, openAppIntent)
-            // With no player running (app closed / after reboot) the buttons open the app
             val playerReady = YuriMediaService.sharedPlayer?.mediaItemCount?.let { it > 0 } == true
+            val appAlive = YuriMediaService.actionDelegate != null
             views.setOnClickPendingIntent(
                 R.id.widget_btn_play,
-                if (playerReady) broadcastIntent(context, ACTION_WIDGET_PLAY_PAUSE, 1) else openAppIntent
+                if (playerReady) broadcastIntent(context, ACTION_WIDGET_PLAY_PAUSE, 1) else resumePlayIntent
             )
-            views.setOnClickPendingIntent(R.id.widget_btn_next, broadcastIntent(context, ACTION_WIDGET_NEXT, 2))
-            views.setOnClickPendingIntent(R.id.widget_btn_prev, broadcastIntent(context, ACTION_WIDGET_PREV, 3))
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_next,
+                if (appAlive) broadcastIntent(context, ACTION_WIDGET_NEXT, 2) else resumePlayIntent
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_prev,
+                if (appAlive) broadcastIntent(context, ACTION_WIDGET_PREV, 3) else resumePlayIntent
+            )
 
-            val appAlive = YuriMediaService.actionDelegate != null
             if (size == Size.LARGE) {
                 val modeTint = { on: Boolean -> if (on) LIKED_TINT else 0xFFFFFFFF.toInt() }
                 views.setImageViewResource(
@@ -349,8 +378,32 @@ class YuriMusicWidgetProvider : AppWidgetProvider() {
                     if (appAlive) broadcastIntent(context, ACTION_WIDGET_LIKE, 4) else openAppIntent
                 )
             }
+            return views
+        }
 
-            manager.updateAppWidget(widgetId, views)
+        private fun pushViews(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            state: WidgetState,
+            art: Bitmap?
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val slim = buildRemoteViewsForSize(context, Size.SLIM, state, art)
+                val square = buildRemoteViewsForSize(context, Size.SQUARE, state, art)
+                val large = buildRemoteViewsForSize(context, Size.LARGE, state, art)
+                val responsive = RemoteViews(
+                    mapOf(
+                        SizeF(110f, 48f) to slim,
+                        SizeF(110f, 108f) to square,
+                        SizeF(220f, 108f) to large
+                    )
+                )
+                manager.updateAppWidget(widgetId, responsive)
+            } else {
+                val size = sizeOf(manager, widgetId)
+                manager.updateAppWidget(widgetId, buildRemoteViewsForSize(context, size, state, art))
+            }
         }
 
         /** A deep, saturated colour from the cover (like Spotify's widget background). */

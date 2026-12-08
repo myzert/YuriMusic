@@ -1637,9 +1637,7 @@ private fun QueueRow(
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
-@Composable
-@kotlin.OptIn(ExperimentalFoundationApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsPanel(
     syncedLyrics: List<LyricLine>,

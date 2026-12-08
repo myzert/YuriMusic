@@ -403,9 +403,12 @@ private fun YuriMusicRoot(
     val discordToken by vm.discordToken.collectAsState()
     val discordOnlineStatus by vm.discordOnlineStatus.collectAsState()
     val discordAppName by vm.discordAppName.collectAsState()
+    val discordApplicationId by vm.discordApplicationId.collectAsState()
     val discordShowTimestamps by vm.discordShowTimestamps.collectAsState()
     val discordHideWhenPaused by vm.discordHideWhenPaused.collectAsState()
     val discordShowAlbum by vm.discordShowAlbum.collectAsState()
+    val discordShowCoverAndIcon by vm.discordShowCoverAndIcon.collectAsState()
+    val discordShowGetYuriButton by vm.discordShowGetYuriButton.collectAsState()
     val discordRpcConnectionState by vm.discordRpcConnectionState.collectAsState()
 
     val enableLyricsCopy by vm.enableLyricsCopy.collectAsState()
@@ -861,9 +864,12 @@ private fun YuriMusicRoot(
                             discordToken = discordToken,
                             discordOnlineStatus = discordOnlineStatus,
                             discordAppName = discordAppName,
+                            discordApplicationId = discordApplicationId,
                             discordShowTimestamps = discordShowTimestamps,
                             discordHideWhenPaused = discordHideWhenPaused,
                             discordShowAlbum = discordShowAlbum,
+                            discordShowCoverAndIcon = discordShowCoverAndIcon,
+                            discordShowGetYuriButton = discordShowGetYuriButton,
                             discordRpcConnectionState = discordRpcConnectionState,
                             enableLyricsCopy = enableLyricsCopy,
                             lyricsCopyIncludeHeader = lyricsCopyIncludeHeader,
@@ -926,9 +932,12 @@ private fun YuriMusicRoot(
                             onUpdateDiscordToken = vm::updateDiscordToken,
                             onSetDiscordOnlineStatus = vm::setDiscordOnlineStatus,
                             onSetDiscordAppName = vm::setDiscordAppName,
+                            onSetDiscordApplicationId = vm::setDiscordApplicationId,
                             onSetDiscordShowTimestamps = vm::setDiscordShowTimestamps,
                             onSetDiscordHideWhenPaused = vm::setDiscordHideWhenPaused,
                             onSetDiscordShowAlbum = vm::setDiscordShowAlbum,
+                            onSetDiscordShowCoverAndIcon = vm::setDiscordShowCoverAndIcon,
+                            onSetDiscordShowGetYuriButton = vm::setDiscordShowGetYuriButton,
                             onSetEnableLyricsCopy = vm::setEnableLyricsCopy,
                             onSetLyricsCopyIncludeHeader = vm::setLyricsCopyIncludeHeader,
                             onSetLyricsTapLineToCopy = vm::setLyricsTapLineToCopy,

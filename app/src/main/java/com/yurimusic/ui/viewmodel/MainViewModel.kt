@@ -95,6 +95,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _discordAppName = MutableStateFlow(store.getPrefString("discord_app_name") ?: "YuriMusic")
     val discordAppName: StateFlow<String> = _discordAppName.asStateFlow()
 
+    private val _discordApplicationId = MutableStateFlow(store.getPrefString("discord_app_id").orEmpty())
+    val discordApplicationId: StateFlow<String> = _discordApplicationId.asStateFlow()
+
     private val _discordShowTimestamps = MutableStateFlow(store.getFlag("discord_show_timestamps", true))
     val discordShowTimestamps: StateFlow<Boolean> = _discordShowTimestamps.asStateFlow()
 
@@ -103,6 +106,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _discordShowAlbum = MutableStateFlow(store.getFlag("discord_show_album", true))
     val discordShowAlbum: StateFlow<Boolean> = _discordShowAlbum.asStateFlow()
+
+    private val _discordShowCoverAndIcon = MutableStateFlow(store.getFlag("discord_show_cover_icon", true))
+    val discordShowCoverAndIcon: StateFlow<Boolean> = _discordShowCoverAndIcon.asStateFlow()
+
+    private val _discordShowGetYuriButton = MutableStateFlow(store.getFlag("discord_show_get_yuri_button", true))
+    val discordShowGetYuriButton: StateFlow<Boolean> = _discordShowGetYuriButton.asStateFlow()
 
     val discordRpcConnectionState: StateFlow<DiscordRpcConnectionState> = DiscordRpcManager.connectionState
 
@@ -338,9 +347,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 token = _discordToken.value,
                 onlineStatus = _discordOnlineStatus.value,
                 appName = _discordAppName.value,
+                applicationId = _discordApplicationId.value,
                 showTimestamps = _discordShowTimestamps.value,
                 hideWhenPaused = _discordHideWhenPaused.value,
-                showAlbumAndMode = _discordShowAlbum.value
+                showAlbumAndMode = _discordShowAlbum.value,
+                showCoverAndIcon = _discordShowCoverAndIcon.value,
+                showGetYuriButton = _discordShowGetYuriButton.value
             )
         )
     }
@@ -415,6 +427,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDiscordShowAlbum(v: Boolean) {
         _discordShowAlbum.value = v
         store.setFlag("discord_show_album", v)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordApplicationId(appId: String) {
+        val clean = appId.trim()
+        _discordApplicationId.value = clean
+        store.setPrefString("discord_app_id", clean.takeIf { it.isNotBlank() })
+        pushDiscordConfig()
+    }
+
+    fun setDiscordShowCoverAndIcon(v: Boolean) {
+        _discordShowCoverAndIcon.value = v
+        store.setFlag("discord_show_cover_icon", v)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordShowGetYuriButton(v: Boolean) {
+        _discordShowGetYuriButton.value = v
+        store.setFlag("discord_show_get_yuri_button", v)
         pushDiscordConfig()
     }
 

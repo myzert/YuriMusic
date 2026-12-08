@@ -144,9 +144,12 @@ data class SettingsState(
     val discordToken: String = "",
     val discordOnlineStatus: DiscordOnlineStatus = DiscordOnlineStatus.ONLINE,
     val discordAppName: String = "YuriMusic",
+    val discordApplicationId: String = "",
     val discordShowTimestamps: Boolean = true,
     val discordHideWhenPaused: Boolean = false,
     val discordShowAlbum: Boolean = true,
+    val discordShowCoverAndIcon: Boolean = true,
+    val discordShowGetYuriButton: Boolean = true,
     val discordRpcConnectionState: DiscordRpcConnectionState = DiscordRpcConnectionState.Disconnected,
     // Lyrics & Copy
     val enableLyricsCopy: Boolean = false,
@@ -212,9 +215,12 @@ class SettingsActions(
     val onUpdateDiscordToken: (String) -> Unit = {},
     val onSetDiscordOnlineStatus: (DiscordOnlineStatus) -> Unit = {},
     val onSetDiscordAppName: (String) -> Unit = {},
+    val onSetDiscordApplicationId: (String) -> Unit = {},
     val onSetDiscordShowTimestamps: (Boolean) -> Unit = {},
     val onSetDiscordHideWhenPaused: (Boolean) -> Unit = {},
     val onSetDiscordShowAlbum: (Boolean) -> Unit = {},
+    val onSetDiscordShowCoverAndIcon: (Boolean) -> Unit = {},
+    val onSetDiscordShowGetYuriButton: (Boolean) -> Unit = {},
     // Lyrics & Copy
     val onSetEnableLyricsCopy: (Boolean) -> Unit = {},
     val onSetLyricsCopyIncludeHeader: (Boolean) -> Unit = {},
@@ -254,6 +260,7 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var showDiscordVerifyDialog by remember { mutableStateOf(false) }
     var discordAppNameInput by remember(state.discordAppName) { mutableStateOf(state.discordAppName) }
+    var discordAppIdInput by remember(state.discordApplicationId) { mutableStateOf(state.discordApplicationId) }
 
     // Re-check things the user may have changed in system settings when we come back
     var bgAllowed by remember { mutableStateOf(DeviceSupport.isBackgroundPlaybackAllowed(context)) }
@@ -611,11 +618,70 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
             item {
                 SwitchRow(
+                    "Show song cover art & YuriMusic icon",
+                    "Tampilkan cover album lagu (large) dan icon YuriMusic (small)",
+                    state.discordShowCoverAndIcon,
+                    actions.onSetDiscordShowCoverAndIcon
+                )
+            }
+            item {
+                SwitchRow(
+                    "Show \"Get YuriMusic\" & Listen buttons",
+                    "Tambahkan tombol Listen on YuriMusic & Get YuriMusic di kartu status",
+                    state.discordShowGetYuriButton,
+                    actions.onSetDiscordShowGetYuriButton
+                )
+            }
+            item {
+                SwitchRow(
                     "Show album & video mode info",
                     "Include album name and Video indicator on Discord card",
                     state.discordShowAlbum,
                     actions.onSetDiscordShowAlbum
                 )
+            }
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Custom Discord Application ID (opsional)", color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Kosongkan untuk deteksi otomatis dari akun Discord kamu", color = p.muted, fontSize = 11.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(p.surfaceElevated)
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            if (discordAppIdInput.isEmpty()) {
+                                Text("Auto-detect", color = p.muted, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = discordAppIdInput,
+                                onValueChange = { discordAppIdInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = p.ink, fontSize = 13.sp),
+                                cursorBrush = SolidColor(p.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Save",
+                            color = p.onAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.accent)
+                                .clickable {
+                                    actions.onSetDiscordApplicationId(discordAppIdInput)
+                                    toast = if (discordAppIdInput.isBlank()) "Application ID: Auto" else "Application ID disimpan"
+                                }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                }
             }
         }
 

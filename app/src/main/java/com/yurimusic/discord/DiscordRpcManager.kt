@@ -28,13 +28,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -54,23 +57,31 @@ data class DiscordRpcConfig(
     val token: String = "",
     val onlineStatus: DiscordOnlineStatus = DiscordOnlineStatus.ONLINE,
     val appName: String = "YuriMusic",
+    val applicationId: String = "",
     val showTimestamps: Boolean = true,
     val hideWhenPaused: Boolean = false,
-    val showAlbumAndMode: Boolean = true
+    val showAlbumAndMode: Boolean = true,
+    val showCoverAndIcon: Boolean = true,
+    val showGetYuriButton: Boolean = true
 )
 
 /**
- * Discord Gateway v10 WebSocket Rich Presence client ("Listening to YuriMusic").
- * Synchronizes the currently playing YuriMusic track, artist, album, pause state,
- * and song progress timestamps directly to Discord.
+ * Discord Gateway v10 WebSocket Rich Presence client ("Listening to YuriMusic")
+ * with External Asset proxying for song cover art, app icon, and "Get YuriMusic" button.
  */
 object DiscordRpcManager {
 
     private const val GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json"
+    private const val API_BASE = "https://discord.com/api/v9"
     private const val ACTIVITY_TYPE_LISTENING = 2
+    private const val YURI_ICON_URL =
+        "https://raw.githubusercontent.com/myzert/YuriMusic/main/app/src/main/res/drawable-nodpi/ic_yuri_launcher.jpg"
+    private const val YURI_RELEASES_URL = "https://github.com/myzert/YuriMusic/releases"
+    private const val FALLBACK_APP_ID = "1576880641528569907"
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val NON_RETRYABLE_CODES = setOf(4004, 4010, 4011, 4012, 4013, 4014)
 
-    private val client: OkHttpClient by lazy {
+    private val wsClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS)
@@ -78,7 +89,16 @@ object DiscordRpcManager {
             .build()
     }
 
+    private val apiClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val executor = Executors.newSingleThreadScheduledExecutor()
+    private val assetExecutor = Executors.newSingleThreadExecutor()
+    private val externalAssetCache = ConcurrentHashMap<String, String>()
 
     private val _connectionState = MutableStateFlow<DiscordRpcConnectionState>(DiscordRpcConnectionState.Disconnected)
     val connectionState: StateFlow<DiscordRpcConnectionState> = _connectionState.asStateFlow()
@@ -93,6 +113,9 @@ object DiscordRpcManager {
     private var reconnectAttempt = 0
     private var intentionalClose = false
     private var isReady = false
+
+    private var resolvedAutoAppId: String? = null
+    private var cachedTokenForAppId: String? = null
 
     private var config = DiscordRpcConfig()
     private var currentTrack: YuriTrack? = null
@@ -135,7 +158,7 @@ object DiscordRpcManager {
             }, 12, TimeUnit.SECONDS)
 
             val req = Request.Builder().url(GATEWAY_URL).build()
-            testWs = client.newWebSocket(req, object : WebSocketListener() {
+            testWs = wsClient.newWebSocket(req, object : WebSocketListener() {
                 override fun onMessage(ws: WebSocket, text: String) {
                     val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
                     when (obj.optInt("op", -1)) {
@@ -200,10 +223,16 @@ object DiscordRpcManager {
         executor.execute {
             val cleaned = newConfig.copy(
                 token = newConfig.token.trim().removeSurrounding("\""),
-                appName = newConfig.appName.trim().ifBlank { "YuriMusic" }
+                appName = newConfig.appName.trim().ifBlank { "YuriMusic" },
+                applicationId = newConfig.applicationId.trim()
             )
             val tokenChanged = cleaned.token != config.token
             config = cleaned
+            if (tokenChanged) {
+                resolvedAutoAppId = null
+                cachedTokenForAppId = null
+                externalAssetCache.clear()
+            }
 
             if (!cleaned.enabled || cleaned.token.isBlank() || privateSession) {
                 disconnectInternal(clearSession = tokenChanged)
@@ -221,6 +250,7 @@ object DiscordRpcManager {
                 connectInternal()
             } else if (isReady) {
                 sendPresenceUpdateInternal()
+                prefetchAssetsForCurrentTrack()
             }
         }
     }
@@ -234,6 +264,7 @@ object DiscordRpcManager {
     ) {
         executor.execute {
             val privateChanged = privateSession != isPrivateSession
+            val trackChanged = currentTrack?.id != track?.id
             currentTrack = track
             isPlaying = playing
             positionMs = posMs.coerceAtLeast(0L)
@@ -251,6 +282,9 @@ object DiscordRpcManager {
 
             if (config.enabled && !privateSession && isReady) {
                 sendPresenceUpdateInternal()
+                if (trackChanged || (config.showCoverAndIcon && track != null && needsAssetFetch(track))) {
+                    prefetchAssetsForCurrentTrack()
+                }
             }
         }
     }
@@ -259,6 +293,135 @@ object DiscordRpcManager {
         executor.execute {
             disconnectInternal(clearSession = true)
         }
+    }
+
+    private fun needsAssetFetch(track: YuriTrack): Boolean {
+        if (effectiveAppId(allowNetwork = false).isNullOrBlank()) return true
+        if (!externalAssetCache.containsKey(YURI_ICON_URL)) return true
+        val cover = resolveCoverCandidateUrl(track)
+        return cover != null && !externalAssetCache.containsKey(cover)
+    }
+
+    private fun resolveCoverCandidateUrl(track: YuriTrack): String? {
+        val primary = track.highResThumbnail.trim()
+        if (primary.startsWith("http://") || primary.startsWith("https://")) return primary
+        return if (track.id.isNotBlank() && !track.id.startsWith("http")) {
+            "https://i.ytimg.com/vi/${track.id}/hqdefault.jpg"
+        } else null
+    }
+
+    private fun effectiveAppId(allowNetwork: Boolean): String? {
+        config.applicationId.takeIf { it.isNotBlank() }?.let { return it }
+        if (cachedTokenForAppId == config.token && !resolvedAutoAppId.isNullOrBlank()) {
+            return resolvedAutoAppId
+        }
+        if (!allowNetwork || config.token.isBlank()) return resolvedAutoAppId
+
+        val fetched = runCatching {
+            val req = Request.Builder()
+                .url("$API_BASE/applications")
+                .header("Authorization", config.token)
+                .get()
+                .build()
+            apiClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                var fallbackId: String? = null
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val name = obj.optString("name")
+                    if (name.equals("YuriMusic", ignoreCase = true)) return@use id
+                    if (fallbackId == null) fallbackId = id
+                }
+                fallbackId
+            }
+        }.getOrNull() ?: FALLBACK_APP_ID
+
+        cachedTokenForAppId = config.token
+        resolvedAutoAppId = fetched
+        return fetched
+    }
+
+    private fun prefetchAssetsForCurrentTrack() {
+        val snapToken = config.token
+        val snapTrack = currentTrack
+        val wantAssets = config.showCoverAndIcon
+        val wantButtons = config.showGetYuriButton
+        if (snapToken.isBlank() || (!wantAssets && !wantButtons)) return
+
+        assetExecutor.execute {
+            if (!config.enabled || config.token != snapToken || privateSession) return@execute
+            val appId = effectiveAppId(allowNetwork = true) ?: return@execute
+
+            var updated = false
+            if (wantAssets) {
+                val urlsToFetch = buildList {
+                    if (!externalAssetCache.containsKey(YURI_ICON_URL)) add(YURI_ICON_URL)
+                    snapTrack?.let { t ->
+                        val cover = resolveCoverCandidateUrl(t)
+                        if (cover != null && !externalAssetCache.containsKey(cover)) add(cover)
+                    }
+                }
+                if (urlsToFetch.isNotEmpty()) {
+                    updated = fetchExternalAssets(appId, snapToken, urlsToFetch)
+                }
+
+                // Fallback to hqdefault.jpg if maxresdefault wasn't accepted by Discord proxy
+                if (snapTrack != null) {
+                    val primaryCover = resolveCoverCandidateUrl(snapTrack)
+                    if (primaryCover != null && !externalAssetCache.containsKey(primaryCover) &&
+                        !snapTrack.id.startsWith("http")
+                    ) {
+                        val hqUrl = "https://i.ytimg.com/vi/${snapTrack.id}/hqdefault.jpg"
+                        if (hqUrl != primaryCover && !externalAssetCache.containsKey(hqUrl)) {
+                            if (fetchExternalAssets(appId, snapToken, listOf(hqUrl))) {
+                                externalAssetCache[hqUrl]?.let { externalAssetCache[primaryCover] = it }
+                                updated = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (updated || wantButtons) {
+                executor.execute {
+                    if (isReady && config.enabled && !privateSession && currentTrack?.id == snapTrack?.id) {
+                        sendPresenceUpdateInternal()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fetchExternalAssets(appId: String, token: String, urls: List<String>): Boolean {
+        val bodyJson = JSONObject().apply {
+            put("urls", JSONArray(urls))
+        }
+        val req = Request.Builder()
+            .url("$API_BASE/applications/$appId/external-assets")
+            .header("Authorization", token)
+            .post(bodyJson.toString().toRequestBody(JSON_MEDIA))
+            .build()
+
+        return runCatching {
+            apiClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                var anyAdded = false
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val origUrl = item.optString("url")
+                    val path = item.optString("external_asset_path")
+                    if (origUrl.isNotBlank() && path.isNotBlank()) {
+                        val normalized = if (path.startsWith("mp:")) path else "mp:$path"
+                        externalAssetCache[origUrl] = normalized
+                        anyAdded = true
+                    }
+                }
+                anyAdded
+            }
+        }.getOrDefault(false)
     }
 
     private fun connectInternal() {
@@ -276,7 +439,7 @@ object DiscordRpcManager {
         }
 
         val request = Request.Builder().url(url).build()
-        val ws = client.newWebSocket(request, object : WebSocketListener() {
+        val ws = wsClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 executor.execute {
                     reconnectAttempt = 0
@@ -381,12 +544,14 @@ object DiscordRpcManager {
                 isReady = true
                 _connectionState.value = DiscordRpcConnectionState.Connected(user)
                 sendPresenceUpdateInternal()
+                prefetchAssetsForCurrentTrack()
             }
             "RESUMED" -> {
                 isReady = true
                 val prev = (_connectionState.value as? DiscordRpcConnectionState.Connected)?.username ?: "Discord"
                 _connectionState.value = DiscordRpcConnectionState.Connected(prev)
                 sendPresenceUpdateInternal()
+                prefetchAssetsForCurrentTrack()
             }
         }
     }
@@ -451,6 +616,13 @@ object DiscordRpcManager {
         put("d", buildPresenceDataJson(clearActivity))
     }
 
+    private fun buildTrackListenUrl(track: YuriTrack): String = when {
+        track.id.startsWith("http://", ignoreCase = true) ||
+            track.id.startsWith("https://", ignoreCase = true) -> track.id
+        track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
+        else -> "https://music.youtube.com/watch?v=${track.id}"
+    }
+
     private fun buildPresenceDataJson(clearActivity: Boolean): JSONObject {
         val now = System.currentTimeMillis()
         val statusStr = config.onlineStatus.gatewayValue
@@ -459,14 +631,20 @@ object DiscordRpcManager {
         val track = currentTrack
         val shouldShow = !clearActivity && track != null && (!config.hideWhenPaused || isPlaying)
         if (shouldShow && track != null) {
+            val appName = config.appName.ifBlank { "YuriMusic" }
+            val appId = effectiveAppId(allowNetwork = false)
+
             val activity = JSONObject().apply {
-                put("name", config.appName.ifBlank { "YuriMusic" })
+                put("name", appName)
                 put("type", ACTIVITY_TYPE_LISTENING)
+                if (!appId.isNullOrBlank()) {
+                    put("application_id", appId)
+                }
                 put("details", track.title.take(128))
                 val stateText = if (isPlaying) {
-                    track.artist.ifBlank { "YuriMusic" }
+                    track.artist.ifBlank { appName }
                 } else {
-                    "${track.artist.ifBlank { "YuriMusic" }} (Paused)"
+                    "${track.artist.ifBlank { appName }} (Paused)"
                 }
                 put("state", stateText.take(128))
 
@@ -480,18 +658,47 @@ object DiscordRpcManager {
                     })
                 }
 
+                val assets = JSONObject()
+                if (config.showCoverAndIcon) {
+                    val iconAsset = externalAssetCache[YURI_ICON_URL]
+                    val coverUrl = resolveCoverCandidateUrl(track)
+                    val coverAsset = coverUrl?.let { externalAssetCache[it] } ?: iconAsset
+                    if (!coverAsset.isNullOrBlank()) {
+                        assets.put("large_image", coverAsset)
+                    }
+                    if (!iconAsset.isNullOrBlank()) {
+                        assets.put("small_image", iconAsset)
+                        assets.put("small_text", appName.take(128))
+                    }
+                }
                 if (config.showAlbumAndMode) {
                     val largeText = buildString {
                         if (track.album.isNotBlank()) {
                             append(track.album)
                         } else {
                             append("Listening on ")
-                            append(config.appName.ifBlank { "YuriMusic" })
+                            append(appName)
                         }
                         if (track.isVideo) append(" • Video")
                     }
-                    put("assets", JSONObject().apply {
-                        put("large_text", largeText.take(128))
+                    assets.put("large_text", largeText.take(128))
+                }
+                if (assets.length() > 0) {
+                    put("assets", assets)
+                }
+
+                if (config.showGetYuriButton && !appId.isNullOrBlank()) {
+                    val listenLabel = "Listen on $appName".take(32)
+                    val listenUrl = buildTrackListenUrl(track)
+                    put("buttons", JSONArray().apply {
+                        put(listenLabel)
+                        put("Get YuriMusic")
+                    })
+                    put("metadata", JSONObject().apply {
+                        put("button_urls", JSONArray().apply {
+                            put(listenUrl)
+                            put(YURI_RELEASES_URL)
+                        })
                     })
                 }
             }

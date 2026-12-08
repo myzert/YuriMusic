@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NorthWest
@@ -80,6 +81,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.yurimusic.data.api.YouTubeMusicClient
 import com.yurimusic.data.model.SearchFilter
+import com.yurimusic.data.model.SearchHistoryEntry
+import com.yurimusic.data.model.SearchHistoryType
 import com.yurimusic.data.model.SearchResults
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
@@ -130,6 +133,12 @@ fun SearchScreen(
     isPlaying: Boolean = false,
     onRemoveHistory: (String) -> Unit = {},
     onClearHistory: () -> Unit = {},
+    directHistory: List<SearchHistoryEntry> = emptyList(),
+    enableDirectHistory: Boolean = true,
+    downloadedIds: Set<String> = emptySet(),
+    showOfflineBadge: Boolean = true,
+    onOpenDirectHistory: (SearchHistoryEntry) -> Unit = {},
+    onRemoveDirectHistory: (String) -> Unit = {},
     enableMusicVideos: Boolean = false,
     enableGeneralYtVideo: Boolean = false,
     recentUrls: List<String> = emptyList(),
@@ -275,6 +284,8 @@ fun SearchScreen(
                 currentTrack = currentTrack,
                 isPlaying = isPlaying,
                 likedIds = likedIds,
+                downloadedIds = downloadedIds,
+                showOfflineBadge = showOfflineBadge,
                 onPlayTrack = onPlayTrack,
                 onOpenPlaylist = onOpenPlaylist,
                 onOpenArtist = onOpenArtist,
@@ -285,7 +296,13 @@ fun SearchScreen(
 
             else -> BrowsePage(
                 history = history,
+                directHistory = directHistory,
+                enableDirectHistory = enableDirectHistory,
+                downloadedIds = downloadedIds,
+                showOfflineBadge = showOfflineBadge,
                 onSearch = { submit(it) },
+                onOpenDirectHistory = onOpenDirectHistory,
+                onRemoveDirectHistory = onRemoveDirectHistory,
                 onRemoveHistory = onRemoveHistory,
                 onClearHistory = onClearHistory
             )
@@ -373,11 +390,19 @@ private fun SuggestionList(suggestions: List<String>, onPick: (String) -> Unit, 
 @Composable
 private fun BrowsePage(
     history: List<String>,
+    directHistory: List<SearchHistoryEntry>,
+    enableDirectHistory: Boolean,
+    downloadedIds: Set<String>,
+    showOfflineBadge: Boolean,
     onSearch: (String) -> Unit,
+    onOpenDirectHistory: (SearchHistoryEntry) -> Unit,
+    onRemoveDirectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit
 ) {
     val p = LocalYuriPalette.current
+    val showDirect = enableDirectHistory && directHistory.isNotEmpty()
+    val showLegacy = !enableDirectHistory && history.isNotEmpty()
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val tileCols = when {
             maxWidth >= 840.dp -> 4
@@ -385,7 +410,99 @@ private fun BrowsePage(
             else -> 2
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (history.isNotEmpty()) {
+            if (showDirect) {
+                item {
+                    Text(
+                        "Recent searches",
+                        color = p.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+                items(directHistory, key = { "dh_${it.key}" }) { entry ->
+                    val isArtist = entry.type == SearchHistoryType.ARTIST
+                    val isDownloaded = showOfflineBadge && entry.track?.id in downloadedIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenDirectHistory(entry) }
+                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (entry.type == SearchHistoryType.QUERY || entry.thumbnailUrl.isBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(if (isArtist) CircleShape else RoundedCornerShape(4.dp))
+                                    .background(p.surfaceElevated),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.History, null, tint = p.muted)
+                            }
+                        } else {
+                            AsyncImage(
+                                model = entry.thumbnailUrl,
+                                contentDescription = entry.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(if (isArtist) CircleShape else RoundedCornerShape(4.dp))
+                                    .background(p.surfaceElevated)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.title,
+                                color = p.ink,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (entry.subtitle.isNotBlank() || isDownloaded) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isDownloaded) {
+                                        Icon(
+                                            imageVector = Icons.Default.DownloadDone,
+                                            contentDescription = "Offline",
+                                            tint = p.accent,
+                                            modifier = Modifier
+                                                .padding(end = 4.dp)
+                                                .size(13.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = entry.subtitle.ifBlank { "Search" },
+                                        color = p.muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = { onRemoveDirectHistory(entry.key) }) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = p.muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        text = "Clear recent searches",
+                        color = p.ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(p.surfaceElevated)
+                            .clickable { onClearHistory() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            } else if (showLegacy) {
                 item {
                     Text(
                         "Recent searches",
@@ -507,6 +624,8 @@ private fun ResultsList(
     currentTrack: YuriTrack?,
     isPlaying: Boolean,
     likedIds: Set<String>,
+    downloadedIds: Set<String>,
+    showOfflineBadge: Boolean,
     onPlayTrack: (YuriTrack) -> Unit,
     onOpenPlaylist: (YuriPlaylist) -> Unit,
     onOpenArtist: (YuriArtist) -> Unit,
@@ -608,6 +727,7 @@ private fun ResultsList(
                     track = track,
                     isCurrent = currentTrack?.id == track.id,
                     isLiked = track.id in likedIds,
+                    isDownloaded = showOfflineBadge && track.id in downloadedIds,
                     onPlay = { onPlayTrack(track) },
                     onToggleLike = { onToggleLike(track) },
                     onMoreClick = { onTrackOptions(track) },

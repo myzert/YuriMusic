@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
@@ -631,7 +632,8 @@ fun TrackRowItem(
     onToggleLike: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
-    leadingIndex: Int? = null
+    leadingIndex: Int? = null,
+    isDownloaded: Boolean = false
 ) {
     val p = LocalYuriPalette.current
     Row(
@@ -679,6 +681,16 @@ fun TrackRowItem(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isDownloaded) {
+                    Icon(
+                        imageVector = Icons.Default.DownloadDone,
+                        contentDescription = "Offline",
+                        tint = p.accent,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(14.dp)
+                    )
+                }
                 if (track.isVideo) {
                     Icon(
                         imageVector = Icons.Default.Videocam,

@@ -173,6 +173,53 @@ enum class AudioQuality(val label: String, val maxBitrateKbps: Int) {
     LOW("Data Saver (64k)", 75)
 }
 
+enum class DiscordOnlineStatus(val label: String, val gatewayValue: String) {
+    ONLINE("Online", "online"),
+    IDLE("Idle", "idle"),
+    DND("Do Not Disturb", "dnd"),
+    INVISIBLE("Invisible", "invisible")
+}
+
+enum class LyricsFontScale(val label: String, val multiplier: Float) {
+    COMPACT("Compact", 0.86f),
+    NORMAL("Normal", 1.0f),
+    LARGE("Large", 1.18f)
+}
+
+enum class AudioNormalizerLevel(val label: String, val gainMb: Int) {
+    LOW("Gentle (+3 dB)", 300),
+    MEDIUM("Balanced (+6 dB)", 600),
+    HIGH("Loud (+9 dB)", 900)
+}
+
+enum class SearchHistoryType {
+    TRACK,
+    ARTIST,
+    PLAYLIST,
+    QUERY
+}
+
+data class SearchHistoryEntry(
+    val key: String,
+    val type: SearchHistoryType,
+    val title: String,
+    val subtitle: String = "",
+    val thumbnailUrl: String = "",
+    val track: YuriTrack? = null,
+    val artist: YuriArtist? = null,
+    val playlist: YuriPlaylist? = null,
+    val query: String? = null,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class DownloadedTrackEntry(
+    val track: YuriTrack,
+    val filePath: String,
+    val fileSizeBytes: Long,
+    val downloadedAt: Long,
+    val quality: AudioQuality
+)
+
 enum class VideoQuality(val label: String, val maxHeight: Int) {
     P1080("1080p HD", 1080),
     P720("720p HD", 720),

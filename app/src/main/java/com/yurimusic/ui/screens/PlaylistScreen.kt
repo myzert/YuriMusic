@@ -58,6 +58,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -123,11 +124,13 @@ private enum class LibraryTab(val label: String) {
     PLAYLISTS("Playlists"),
     ARTISTS("Artists"),
     LIKED("Liked Songs"),
+    DOWNLOADS("Downloads"),
     HISTORY("Recently played")
 }
 
 /** Built-in collections that open like a playlist. */
 const val COLLECTION_LIKED = "__liked__"
+const val COLLECTION_DOWNLOADS = "__downloads__"
 const val COLLECTION_HISTORY = "__history__"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -168,7 +171,10 @@ fun PlaylistScreen(
     isPlaying: Boolean = false,
     onTogglePlayPause: () -> Unit = {},
     openCollection: String? = null,
-    onOpenCollection: (String?) -> Unit = {}
+    onOpenCollection: (String?) -> Unit = {},
+    downloadedTracks: List<YuriTrack> = emptyList(),
+    downloadedIds: Set<String> = emptySet(),
+    showOfflineBadge: Boolean = true
 ) {
     val p = LocalYuriPalette.current
     val context = LocalContext.current
@@ -184,13 +190,20 @@ fun PlaylistScreen(
     var editTarget by remember { mutableStateOf<YuriPlaylist?>(null) }
     var showChooser by remember { mutableStateOf(false) }
 
-    // Liked Songs / Recently played open as live "virtual" playlists
+    // Liked Songs / Downloads / Recently played open as live "virtual" playlists
     val collection: YuriPlaylist? = when (openCollection) {
         COLLECTION_LIKED -> YuriPlaylist(
             id = COLLECTION_LIKED,
             title = "Liked Songs",
             subtitle = "Songs you've liked",
             tracks = likedTracks,
+            isPinned = true
+        )
+        COLLECTION_DOWNLOADS -> YuriPlaylist(
+            id = COLLECTION_DOWNLOADS,
+            title = "Downloads",
+            subtitle = "Offline music • ${downloadedTracks.size} songs",
+            tracks = downloadedTracks,
             isPinned = true
         )
         COLLECTION_HISTORY -> YuriPlaylist(
@@ -253,7 +266,9 @@ fun PlaylistScreen(
                 if (currentTrack?.id == track.id) onTogglePlayPause() else onPlayTrack(track, list)
             },
             onToggleLike = onToggleLike,
-            onTrackOptions = onTrackOptions
+            onTrackOptions = onTrackOptions,
+            downloadedIds = downloadedIds,
+            showOfflineBadge = showOfflineBadge
         )
         return
     }
@@ -435,6 +450,7 @@ fun PlaylistScreen(
                             val gridEntries = buildList<GridLibraryItem> {
                                 if (activeTab == LibraryTab.ALL && libraryFilterQuery.isBlank()) {
                                     add(GridLibraryItem.Liked(likedTracks.size))
+                                    add(GridLibraryItem.Downloads(downloadedTracks.size))
                                     add(GridLibraryItem.History(historyTracks.size))
                                 }
                                 sortedPlaylists.forEach { add(GridLibraryItem.Playlist(it)) }
@@ -457,6 +473,7 @@ fun PlaylistScreen(
                                             onClick = {
                                                 when (item) {
                                                     is GridLibraryItem.Liked -> onOpenCollection(COLLECTION_LIKED)
+                                                    is GridLibraryItem.Downloads -> onOpenCollection(COLLECTION_DOWNLOADS)
                                                     is GridLibraryItem.History -> onOpenCollection(COLLECTION_HISTORY)
                                                     is GridLibraryItem.Playlist -> onOpenPlaylist(item.playlist)
                                                     is GridLibraryItem.Artist -> onOpenArtist(item.artist)
@@ -481,6 +498,24 @@ fun PlaylistScreen(
                                     pinned = true,
                                     art = { LikedSongsArt(Modifier.fillMaxSize(), iconSize = 24) },
                                     onClick = { onOpenCollection(COLLECTION_LIKED) }
+                                )
+                            }
+                            item(key = "pin_downloads") {
+                                LibraryRow(
+                                    title = "Downloads",
+                                    subtitle = "Offline • ${downloadedTracks.size} songs",
+                                    pinned = downloadedTracks.isNotEmpty(),
+                                    art = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Brush.linearGradient(listOf(Color(0xFF0A4F2C), Color(0xFF1DB954)))),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                        }
+                                    },
+                                    onClick = { onOpenCollection(COLLECTION_DOWNLOADS) }
                                 )
                             }
                             item(key = "pin_history") {
@@ -635,7 +670,33 @@ fun PlaylistScreen(
                                 track = track,
                                 isCurrent = currentTrack?.id == track.id,
                                 isLiked = true,
+                                isDownloaded = showOfflineBadge && track.id in downloadedIds,
                                 onPlay = { if (currentTrack?.id == track.id) onTogglePlayPause() else onPlayTrack(track, likedTracks) },
+                                onToggleLike = { onToggleLike(track) },
+                                onMoreClick = { onTrackOptions(track) },
+                                modifier = Modifier.padding(start = 16.dp, end = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                LibraryTab.DOWNLOADS -> {
+                    if (downloadedTracks.isEmpty()) {
+                        item {
+                            EmptyStateBox(
+                                Icons.Default.Download,
+                                "No offline downloads yet",
+                                "Open ⋮ on any song or tap Download in the player to save songs offline."
+                            )
+                        }
+                    } else {
+                        items(downloadedTracks, key = { "dl_${it.id}" }) { track ->
+                            TrackRowItem(
+                                track = track,
+                                isCurrent = currentTrack?.id == track.id,
+                                isLiked = track.id in likedIds,
+                                isDownloaded = showOfflineBadge,
+                                onPlay = { if (currentTrack?.id == track.id) onTogglePlayPause() else onPlayTrack(track, downloadedTracks) },
                                 onToggleLike = { onToggleLike(track) },
                                 onMoreClick = { onTrackOptions(track) },
                                 modifier = Modifier.padding(start = 16.dp, end = 4.dp)
@@ -653,6 +714,7 @@ fun PlaylistScreen(
                                 track = track,
                                 isCurrent = currentTrack?.id == track.id,
                                 isLiked = track.id in likedIds,
+                                isDownloaded = showOfflineBadge && track.id in downloadedIds,
                                 onPlay = { if (currentTrack?.id == track.id) onTogglePlayPause() else onPlayTrack(track, historyTracks) },
                                 onToggleLike = { onToggleLike(track) },
                                 onMoreClick = { onTrackOptions(track) },
@@ -811,6 +873,7 @@ fun PlaylistScreen(
 
 private sealed class GridLibraryItem(val key: String) {
     data class Liked(val count: Int) : GridLibraryItem("grid_liked")
+    data class Downloads(val count: Int) : GridLibraryItem("grid_downloads")
     data class History(val count: Int) : GridLibraryItem("grid_history")
     data class Playlist(val playlist: YuriPlaylist) : GridLibraryItem("grid_pl_${playlist.id}")
     data class Artist(val artist: YuriArtist) : GridLibraryItem("grid_art_${artist.id}")
@@ -842,6 +905,14 @@ private fun LibraryGridCard(
         ) {
             when (item) {
                 is GridLibraryItem.Liked -> LikedSongsArt(Modifier.fillMaxSize(), iconSize = 48)
+                is GridLibraryItem.Downloads -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF0A4F2C), Color(0xFF1DB954)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(44.dp))
+                }
                 is GridLibraryItem.History -> Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -865,17 +936,19 @@ private fun LibraryGridCard(
         Spacer(Modifier.height(8.dp))
         val title = when (item) {
             is GridLibraryItem.Liked -> "Liked Songs"
+            is GridLibraryItem.Downloads -> "Downloads"
             is GridLibraryItem.History -> "Recently played"
             is GridLibraryItem.Playlist -> item.playlist.title
             is GridLibraryItem.Artist -> item.artist.name
         }
         val subtitle = when (item) {
             is GridLibraryItem.Liked -> "Playlist • ${item.count} songs"
+            is GridLibraryItem.Downloads -> "Offline • ${item.count} songs"
             is GridLibraryItem.History -> "${item.count} songs"
             is GridLibraryItem.Playlist -> "Playlist • ${item.playlist.tracks.size} songs"
             is GridLibraryItem.Artist -> "Artist"
         }
-        val pinned = item is GridLibraryItem.Liked || (item is GridLibraryItem.Playlist && item.playlist.isPinned)
+        val pinned = item is GridLibraryItem.Liked || item is GridLibraryItem.Downloads || (item is GridLibraryItem.Playlist && item.playlist.isPinned)
         Text(
             text = title,
             color = if (isCurrentPlaylist) p.accent else p.ink,
@@ -969,7 +1042,9 @@ private fun PlaylistDetailView(
     onShufflePlay: () -> Unit,
     onPlayTrack: (YuriTrack, List<YuriTrack>) -> Unit,
     onToggleLike: (YuriTrack) -> Unit,
-    onTrackOptions: (YuriTrack) -> Unit
+    onTrackOptions: (YuriTrack) -> Unit,
+    downloadedIds: Set<String> = emptySet(),
+    showOfflineBadge: Boolean = true
 ) {
     val p = LocalYuriPalette.current
     var filterText by remember { mutableStateOf("") }
@@ -1257,6 +1332,7 @@ private fun PlaylistDetailView(
                         track = track,
                         isCurrent = currentTrack?.id == track.id,
                         isLiked = track.id in likedIds,
+                        isDownloaded = showOfflineBadge && track.id in downloadedIds,
                         onPlay = { onPlayTrack(track, displayedTracks) },
                         onToggleLike = { onToggleLike(track) },
                         onMoreClick = { onTrackOptions(track) },

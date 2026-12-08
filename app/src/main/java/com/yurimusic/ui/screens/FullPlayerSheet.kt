@@ -32,7 +32,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
 import android.content.Intent
+import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -159,6 +167,7 @@ import com.yurimusic.data.api.TargetLanguage
 import com.yurimusic.data.model.AudioQuality
 import com.yurimusic.data.model.EqualizerPreset
 import com.yurimusic.data.model.LyricLine
+import com.yurimusic.data.model.LyricsFontScale
 import com.yurimusic.data.model.PlayerMode
 import com.yurimusic.data.model.RepeatMode
 import com.yurimusic.data.model.SubtitleCue
@@ -256,7 +265,17 @@ fun FullPlayerSheet(
     onClearQueue: () -> Unit = {},
     allowVideoSwitch: Boolean = false,
     playSourceLabel: String = "PLAYING FROM QUEUE",
-    playSourceSubtitle: String = ""
+    playSourceSubtitle: String = "",
+    enableLyricsCopy: Boolean = false,
+    lyricsCopyIncludeHeader: Boolean = true,
+    lyricsTapLineToCopy: Boolean = true,
+    lyricsFontScale: LyricsFontScale = LyricsFontScale.NORMAL,
+    enableOfflineDownloads: Boolean = true,
+    showQuickDownloadButton: Boolean = true,
+    isTrackDownloaded: Boolean = false,
+    downloadProgress: Float? = null,
+    onDownloadTrack: () -> Unit = {},
+    onRemoveDownload: () -> Unit = {}
 ) {
     val hostView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(keepScreenOn) {
@@ -669,6 +688,34 @@ fun FullPlayerSheet(
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
+                    if (enableOfflineDownloads && showQuickDownloadButton) {
+                        IconButton(
+                            onClick = {
+                                if (isTrackDownloaded) onRemoveDownload()
+                                else if (downloadProgress == null) onDownloadTrack()
+                            }
+                        ) {
+                            when {
+                                downloadProgress != null -> CircularProgressIndicator(
+                                    color = p.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                isTrackDownloaded -> Icon(
+                                    imageVector = Icons.Default.DownloadDone,
+                                    contentDescription = "Downloaded offline",
+                                    tint = p.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Download offline",
+                                    tint = p.ink.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { activePanel = PlayerPanelTab.LYRICS }) {
                         Icon(
                             imageVector = if (track.isGeneralVideo) Icons.Default.ClosedCaption else Icons.Default.Lyrics,
@@ -1079,7 +1126,13 @@ fun FullPlayerSheet(
                             isLoading = isLyricsLoading || (track.isGeneralVideo && isSubtitlesLoading),
                             isGeneralVideo = track.isGeneralVideo,
                             onSeek = onSeek,
-                            bgColor = artColor
+                            bgColor = artColor,
+                            trackTitle = track.title,
+                            trackArtist = track.artist,
+                            enableLyricsCopy = enableLyricsCopy,
+                            lyricsCopyIncludeHeader = lyricsCopyIncludeHeader,
+                            lyricsTapLineToCopy = lyricsTapLineToCopy,
+                            lyricsFontScale = lyricsFontScale
                         )
                     } else {
                         QueuePanel(
@@ -1586,6 +1639,8 @@ private fun QueueRow(
 
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun LyricsPanel(
     syncedLyrics: List<LyricLine>,
     subtitleCues: List<SubtitleCue> = emptyList(),
@@ -1594,9 +1649,18 @@ private fun LyricsPanel(
     isLoading: Boolean,
     isGeneralVideo: Boolean = false,
     onSeek: (Long) -> Unit,
-    bgColor: Color = Color(0xFF3A3A3A)
+    bgColor: Color = Color(0xFF3A3A3A),
+    trackTitle: String = "",
+    trackArtist: String = "",
+    enableLyricsCopy: Boolean = false,
+    lyricsCopyIncludeHeader: Boolean = true,
+    lyricsTapLineToCopy: Boolean = true,
+    lyricsFontScale: LyricsFontScale = LyricsFontScale.NORMAL
 ) {
     val p = LocalYuriPalette.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scale = lyricsFontScale.multiplier
     val listState = rememberLazyListState()
     var viewType by remember { mutableStateOf(LyricsViewType.PER_MINUTE) }
     var displayMode by remember { mutableStateOf(LyricsDisplayMode.ORIGINAL) }
@@ -1610,6 +1674,38 @@ private fun LyricsPanel(
     val baseTexts = remember(syncedLyrics, plainLyrics) {
         if (syncedLyrics.isNotEmpty()) syncedLyrics.map { it.text }
         else plainLyrics?.lines()?.filter { it.isNotBlank() } ?: emptyList()
+    }
+
+    fun copySingleLine(idx: Int) {
+        val line = baseTexts.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: return
+        val secondary = when (displayMode) {
+            LyricsDisplayMode.ORIGINAL -> null
+            LyricsDisplayMode.ROMAJI -> romajiLines.getOrNull(idx)
+            LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
+        }?.takeIf { it.isNotBlank() && it != line }
+        val textToCopy = if (secondary != null) "$line\n$secondary" else line
+        clipboard.setText(AnnotatedString(textToCopy))
+        Toast.makeText(context, "Baris lirik disalin", Toast.LENGTH_SHORT).show()
+    }
+
+    fun copyAllLyrics() {
+        if (baseTexts.isEmpty()) return
+        val body = baseTexts.mapIndexed { idx, line ->
+            val secondary = when (displayMode) {
+                LyricsDisplayMode.ORIGINAL -> null
+                LyricsDisplayMode.ROMAJI -> romajiLines.getOrNull(idx)
+                LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
+            }?.takeIf { it.isNotBlank() && it != line }
+            if (secondary != null) "$line\n$secondary" else line
+        }.joinToString("\n")
+        val full = if (lyricsCopyIncludeHeader && trackTitle.isNotBlank()) {
+            val header = if (trackArtist.isNotBlank()) "$trackTitle — $trackArtist" else trackTitle
+            "$header\n\n$body"
+        } else {
+            body
+        }
+        clipboard.setText(AnnotatedString(full))
+        Toast.makeText(context, "Semua lirik disalin", Toast.LENGTH_SHORT).show()
     }
 
     LaunchedEffect(displayMode, targetLang, baseTexts) {
@@ -1689,6 +1785,31 @@ private fun LyricsPanel(
                 fontSize = 16.sp,
                 modifier = Modifier.weight(1f)
             )
+            if (enableLyricsCopy && baseTexts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.22f))
+                        .clickable { copyAllLyrics() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copy all lyrics",
+                        tint = activeColor,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Copy All",
+                        color = activeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
             if (syncedLyrics.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -1826,12 +1947,27 @@ private fun LyricsPanel(
                                 text = baseTexts.getOrNull(idx).orEmpty(),
                                 color = activeColor,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 30.sp,
-                                lineHeight = 36.sp
+                                fontSize = (30 * scale).sp,
+                                lineHeight = (36 * scale).sp
                             )
                             if (!secondary.isNullOrBlank() && secondary != baseTexts.getOrNull(idx)) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text(secondary, color = sungColor, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                                Text(secondary, color = sungColor, fontWeight = FontWeight.SemiBold, fontSize = (17 * scale).sp)
+                            }
+                            if (enableLyricsCopy) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.22f))
+                                        .clickable { copySingleLine(idx) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, "Copy line", tint = activeColor, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Copy lirik ini", color = activeColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                             Spacer(modifier = Modifier.height(16.dp))
                             LinearProgressIndicator(
@@ -1875,28 +2011,54 @@ private fun LyricsPanel(
                                 LyricsDisplayMode.TRANSLATE -> translatedLines.getOrNull(idx)
                             }
 
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable(enabled = synced) {
-                                        syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
-                                    }
+                                    .combinedClickable(
+                                        enabled = synced || (enableLyricsCopy && lyricsTapLineToCopy),
+                                        onClick = {
+                                            if (synced) {
+                                                syncedLyrics.getOrNull(idx)?.let { onSeek(it.timeMs) }
+                                            } else if (enableLyricsCopy && lyricsTapLineToCopy) {
+                                                copySingleLine(idx)
+                                            }
+                                        },
+                                        onLongClick = if (enableLyricsCopy && lyricsTapLineToCopy) {
+                                            { copySingleLine(idx) }
+                                        } else null
+                                    ),
+                                verticalAlignment = Alignment.Top
                             ) {
-                                Text(
-                                    text = line,
-                                    color = color,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = if (synced) 22.sp else 20.sp,
-                                    lineHeight = if (synced) 29.sp else 27.sp
-                                )
-                                if (!secondary.isNullOrBlank() && secondary != line) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = secondary,
-                                        color = color.copy(alpha = color.alpha * 0.8f),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp
+                                        text = line,
+                                        color = color,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = ((if (synced) 22f else 20f) * scale).sp,
+                                        lineHeight = ((if (synced) 29f else 27f) * scale).sp
                                     )
+                                    if (!secondary.isNullOrBlank() && secondary != line) {
+                                        Text(
+                                            text = secondary,
+                                            color = color.copy(alpha = color.alpha * 0.8f),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = (15f * scale).sp
+                                        )
+                                    }
+                                }
+                                if (enableLyricsCopy) {
+                                    IconButton(
+                                        onClick = { copySingleLine(idx) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Salin baris lirik ini",
+                                            tint = activeColor.copy(alpha = 0.55f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

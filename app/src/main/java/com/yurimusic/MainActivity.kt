@@ -114,6 +114,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.yurimusic.data.model.SearchHistoryType
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.components.BrutalistBox
 import com.yurimusic.ui.components.BrutalistSticker
@@ -397,6 +398,47 @@ private fun YuriMusicRoot(
 
     val likedIds = remember(likedTracks) { likedTracks.map { it.id }.toSet() }
 
+    val discordRpcEnabled by vm.discordRpcEnabled.collectAsState()
+    val discordRpcWarningAccepted by vm.discordRpcWarningAccepted.collectAsState()
+    val discordToken by vm.discordToken.collectAsState()
+    val discordOnlineStatus by vm.discordOnlineStatus.collectAsState()
+    val discordAppName by vm.discordAppName.collectAsState()
+    val discordShowTimestamps by vm.discordShowTimestamps.collectAsState()
+    val discordHideWhenPaused by vm.discordHideWhenPaused.collectAsState()
+    val discordShowAlbum by vm.discordShowAlbum.collectAsState()
+    val discordRpcConnectionState by vm.discordRpcConnectionState.collectAsState()
+
+    val enableLyricsCopy by vm.enableLyricsCopy.collectAsState()
+    val lyricsCopyIncludeHeader by vm.lyricsCopyIncludeHeader.collectAsState()
+    val lyricsTapLineToCopy by vm.lyricsTapLineToCopy.collectAsState()
+    val lyricsFontScale by vm.lyricsFontScale.collectAsState()
+
+    val enableOfflineDownloads by vm.enableOfflineDownloads.collectAsState()
+    val wifiOnlyDownload by vm.wifiOnlyDownload.collectAsState()
+    val preferOfflinePlayback by vm.preferOfflinePlayback.collectAsState()
+    val saveOfflineLyrics by vm.saveOfflineLyrics.collectAsState()
+    val downloadAudioQuality by vm.downloadAudioQuality.collectAsState()
+    val downloadedTracks by vm.downloadedTracks.collectAsState()
+    val downloadProgressMap by vm.downloadProgress.collectAsState()
+    val showOfflineBadge by vm.showOfflineBadge.collectAsState()
+    val showQuickDownloadInPlayer by vm.showQuickDownloadInPlayer.collectAsState()
+
+    val enableDirectSearchHistory by vm.enableDirectSearchHistory.collectAsState()
+    val enableQuerySearchHistory by vm.enableQuerySearchHistory.collectAsState()
+    val searchHistoryLimit by vm.searchHistoryLimit.collectAsState()
+    val directSearchHistory by vm.directSearchHistory.collectAsState()
+
+    val privateSession by vm.privateSession.collectAsState()
+    val audioNormalizerEnabled by vm.audioNormalizerEnabled.collectAsState()
+    val audioNormalizerLevel by vm.audioNormalizerLevel.collectAsState()
+    val smoothFadeEnabled by vm.smoothFadeEnabled.collectAsState()
+    val autoSkipErrorEnabled by vm.autoSkipErrorEnabled.collectAsState()
+    val showMiniPlayerProgress by vm.showMiniPlayerProgress.collectAsState()
+
+    val downloadedIds = remember(downloadedTracks) { downloadedTracks.map { it.track.id }.toSet() }
+    val downloadedTrackList = remember(downloadedTracks) { downloadedTracks.map { it.track } }
+    val offlineStorageBytes = remember(downloadedTracks) { vm.getOfflineStorageBytes() }
+
     if (showOnboarding) {
         OnboardingScreen(
             initialChannels = followedArtists,
@@ -500,7 +542,24 @@ private fun YuriMusicRoot(
             onClearQueue = vm::clearUpcomingQueue,
             allowVideoSwitch = enableMusicVideos || enableGeneralYtVideo,
             playSourceLabel = playSourceLabel,
-            playSourceSubtitle = playSourceSubtitle
+            playSourceSubtitle = playSourceSubtitle,
+            enableLyricsCopy = enableLyricsCopy,
+            lyricsCopyIncludeHeader = lyricsCopyIncludeHeader,
+            lyricsTapLineToCopy = lyricsTapLineToCopy,
+            lyricsFontScale = lyricsFontScale,
+            enableOfflineDownloads = enableOfflineDownloads,
+            showQuickDownloadButton = showQuickDownloadInPlayer,
+            isTrackDownloaded = track.id in downloadedIds,
+            downloadProgress = downloadProgressMap[track.id],
+            onDownloadTrack = {
+                vm.downloadTrack(track) { _, msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onRemoveDownload = {
+                vm.removeOfflineTrack(track.id)
+                android.widget.Toast.makeText(context, "Removed from offline downloads", android.widget.Toast.LENGTH_SHORT).show()
+            }
         )
         if (showDevicePicker) {
             com.yurimusic.ui.components.DevicePickerSheet(
@@ -703,6 +762,7 @@ private fun YuriMusicRoot(
                                         positionMs = positionMs,
                                         durationMs = durationMs,
                                         modeLabel = playerMode.label,
+                                        showProgressBar = showMiniPlayerProgress,
                                         onExpand = { isPlayerExpanded = true },
                                         onToggleLike = { vm.toggleLike(track) },
                                         onTogglePlayPause = vm::togglePlayPause,
@@ -795,7 +855,38 @@ private fun YuriMusicRoot(
                             autoResumeOnLaunch = autoResumeOnLaunch,
                             updateState = updateState,
                             autoCheckUpdates = autoCheckUpdates,
-                            updateNotifications = updateNotifications
+                            updateNotifications = updateNotifications,
+                            discordRpcEnabled = discordRpcEnabled,
+                            discordRpcWarningAccepted = discordRpcWarningAccepted,
+                            discordToken = discordToken,
+                            discordOnlineStatus = discordOnlineStatus,
+                            discordAppName = discordAppName,
+                            discordShowTimestamps = discordShowTimestamps,
+                            discordHideWhenPaused = discordHideWhenPaused,
+                            discordShowAlbum = discordShowAlbum,
+                            discordRpcConnectionState = discordRpcConnectionState,
+                            enableLyricsCopy = enableLyricsCopy,
+                            lyricsCopyIncludeHeader = lyricsCopyIncludeHeader,
+                            lyricsTapLineToCopy = lyricsTapLineToCopy,
+                            lyricsFontScale = lyricsFontScale,
+                            enableOfflineDownloads = enableOfflineDownloads,
+                            wifiOnlyDownload = wifiOnlyDownload,
+                            preferOfflinePlayback = preferOfflinePlayback,
+                            saveOfflineLyrics = saveOfflineLyrics,
+                            downloadAudioQuality = downloadAudioQuality,
+                            downloadedTrackCount = downloadedTracks.size,
+                            offlineStorageBytes = offlineStorageBytes,
+                            showOfflineBadge = showOfflineBadge,
+                            showQuickDownloadInPlayer = showQuickDownloadInPlayer,
+                            enableDirectSearchHistory = enableDirectSearchHistory,
+                            enableQuerySearchHistory = enableQuerySearchHistory,
+                            searchHistoryLimit = searchHistoryLimit,
+                            privateSession = privateSession,
+                            audioNormalizerEnabled = audioNormalizerEnabled,
+                            audioNormalizerLevel = audioNormalizerLevel,
+                            smoothFadeEnabled = smoothFadeEnabled,
+                            autoSkipErrorEnabled = autoSkipErrorEnabled,
+                            showMiniPlayerProgress = showMiniPlayerProgress
                         ),
                         actions = com.yurimusic.ui.screens.SettingsActions(
                             onBack = { showSettings = false },
@@ -828,7 +919,37 @@ private fun YuriMusicRoot(
                             onCheckForUpdates = { vm.checkForUpdates(manual = true) },
                             onOpenUpdate = vm::openUpdatePopup,
                             onSetAutoCheckUpdates = vm::setAutoCheckUpdates,
-                            onSetUpdateNotifications = vm::setUpdateNotifications
+                            onSetUpdateNotifications = vm::setUpdateNotifications,
+                            onTestDiscordToken = vm::testDiscordTokenConnection,
+                            onEnableDiscordRpc = vm::enableDiscordRpc,
+                            onDisableDiscordRpc = vm::disableDiscordRpc,
+                            onUpdateDiscordToken = vm::updateDiscordToken,
+                            onSetDiscordOnlineStatus = vm::setDiscordOnlineStatus,
+                            onSetDiscordAppName = vm::setDiscordAppName,
+                            onSetDiscordShowTimestamps = vm::setDiscordShowTimestamps,
+                            onSetDiscordHideWhenPaused = vm::setDiscordHideWhenPaused,
+                            onSetDiscordShowAlbum = vm::setDiscordShowAlbum,
+                            onSetEnableLyricsCopy = vm::setEnableLyricsCopy,
+                            onSetLyricsCopyIncludeHeader = vm::setLyricsCopyIncludeHeader,
+                            onSetLyricsTapLineToCopy = vm::setLyricsTapLineToCopy,
+                            onSetLyricsFontScale = vm::setLyricsFontScale,
+                            onSetEnableOfflineDownloads = vm::setEnableOfflineDownloads,
+                            onSetWifiOnlyDownload = vm::setWifiOnlyDownload,
+                            onSetPreferOfflinePlayback = vm::setPreferOfflinePlayback,
+                            onSetSaveOfflineLyrics = vm::setSaveOfflineLyrics,
+                            onSetDownloadAudioQuality = vm::setDownloadAudioQuality,
+                            onClearOfflineDownloads = vm::clearAllOfflineDownloads,
+                            onSetShowOfflineBadge = vm::setShowOfflineBadge,
+                            onSetShowQuickDownloadInPlayer = vm::setShowQuickDownloadInPlayer,
+                            onSetEnableDirectSearchHistory = vm::setEnableDirectSearchHistory,
+                            onSetEnableQuerySearchHistory = vm::setEnableQuerySearchHistory,
+                            onSetSearchHistoryLimit = vm::setSearchHistoryLimit,
+                            onSetPrivateSession = vm::setPrivateSession,
+                            onSetAudioNormalizerEnabled = vm::setAudioNormalizerEnabled,
+                            onSetAudioNormalizerLevel = vm::setAudioNormalizerLevel,
+                            onSetSmoothFadeEnabled = vm::setSmoothFadeEnabled,
+                            onSetAutoSkipErrorEnabled = vm::setAutoSkipErrorEnabled,
+                            onSetShowMiniPlayerProgress = vm::setShowMiniPlayerProgress
                         )
                     )
                 } else if (artistProfile != null) {
@@ -920,6 +1041,7 @@ private fun YuriMusicRoot(
                             onSelectFilter = vm::setSearchFilter,
                             onPlayTrack = { track ->
                                 vm.rememberSearchQuery()
+                                vm.recordSearchTrack(track)
                                 vm.playTrack(
                                     track,
                                     sourceLabel = "PLAYING FROM SEARCH",
@@ -928,12 +1050,14 @@ private fun YuriMusicRoot(
                             },
                             onOpenPlaylist = { pl ->
                                 vm.rememberSearchQuery()
+                                vm.recordSearchPlaylist(pl)
                                 libraryCollection = null
                                 vm.openPlaylist(pl)
                                 activeTab = MainTab.PLAYLIST
                             },
                             onOpenArtist = { art ->
                                 vm.rememberSearchQuery()
+                                vm.recordSearchArtist(art)
                                 vm.openArtistProfile(art.name, art.browseId)
                             },
                             onToggleLike = vm::toggleLike,
@@ -941,6 +1065,37 @@ private fun YuriMusicRoot(
                             isPlaying = isPlaying,
                             onRemoveHistory = vm::removeSearchHistoryItem,
                             onClearHistory = vm::clearSearchHistory,
+                            directHistory = directSearchHistory,
+                            enableDirectHistory = enableDirectSearchHistory,
+                            downloadedIds = downloadedIds,
+                            showOfflineBadge = showOfflineBadge,
+                            onOpenDirectHistory = { entry ->
+                                when (entry.type) {
+                                    SearchHistoryType.TRACK -> entry.track?.let { t ->
+                                        vm.recordSearchTrack(t)
+                                        vm.playTrack(
+                                            t,
+                                            sourceLabel = "PLAYING FROM RECENT SEARCH",
+                                            sourceSubtitle = t.artist
+                                        )
+                                    }
+                                    SearchHistoryType.ARTIST -> entry.artist?.let { a ->
+                                        vm.recordSearchArtist(a)
+                                        vm.openArtistProfile(a.name, a.browseId)
+                                    }
+                                    SearchHistoryType.PLAYLIST -> entry.playlist?.let { pl ->
+                                        vm.recordSearchPlaylist(pl)
+                                        libraryCollection = null
+                                        vm.openPlaylist(pl)
+                                        activeTab = MainTab.PLAYLIST
+                                    }
+                                    SearchHistoryType.QUERY -> {
+                                        val q = entry.query ?: entry.title
+                                        vm.performSearch(q)
+                                    }
+                                }
+                            },
+                            onRemoveDirectHistory = vm::removeDirectSearchHistoryEntry,
                             enableMusicVideos = enableMusicVideos,
                             enableGeneralYtVideo = enableGeneralYtVideo,
                             recentUrls = recentUrls,
@@ -992,12 +1147,14 @@ private fun YuriMusicRoot(
                                 val srcLabel = when {
                                     openedPlaylist != null -> "PLAYING FROM PLAYLIST"
                                     libraryCollection == com.yurimusic.ui.screens.COLLECTION_LIKED -> "PLAYING FROM LIKED SONGS"
+                                    libraryCollection == com.yurimusic.ui.screens.COLLECTION_DOWNLOADS -> "PLAYING FROM DOWNLOADS"
                                     libraryCollection == com.yurimusic.ui.screens.COLLECTION_HISTORY -> "PLAYING FROM RECENTS"
                                     else -> "PLAYING FROM YOUR LIBRARY"
                                 }
                                 val srcSub = when {
                                     openedPlaylist != null -> openedPlaylist!!.title
                                     libraryCollection == com.yurimusic.ui.screens.COLLECTION_LIKED -> "Liked Songs"
+                                    libraryCollection == com.yurimusic.ui.screens.COLLECTION_DOWNLOADS -> "Offline Downloads"
                                     libraryCollection == com.yurimusic.ui.screens.COLLECTION_HISTORY -> "Recently Played"
                                     else -> track.artist
                                 }
@@ -1008,7 +1165,10 @@ private fun YuriMusicRoot(
                             isPlaying = isPlaying,
                             onTogglePlayPause = vm::togglePlayPause,
                             openCollection = libraryCollection,
-                            onOpenCollection = { libraryCollection = it }
+                            onOpenCollection = { libraryCollection = it },
+                            downloadedTracks = downloadedTrackList,
+                            downloadedIds = downloadedIds,
+                            showOfflineBadge = showOfflineBadge
                         )
                     }
                 }
@@ -1070,6 +1230,21 @@ private fun YuriMusicRoot(
                 clipboard.setText(AnnotatedString(shareUrl))
                 android.widget.Toast.makeText(context, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
             },
+            isDownloaded = track.id in downloadedIds,
+            downloadProgress = downloadProgressMap[track.id],
+            onDownload = if (enableOfflineDownloads) {
+                {
+                    vm.downloadTrack(track) { _, msg ->
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else null,
+            onRemoveDownload = if (enableOfflineDownloads) {
+                {
+                    vm.removeOfflineTrack(track.id)
+                    android.widget.Toast.makeText(context, "Removed from offline downloads", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } else null,
             onShare = {
                 val shareUrl = when {
                     track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
@@ -1123,6 +1298,7 @@ private fun MiniPlayerBar(
     positionMs: Long,
     durationMs: Long,
     modeLabel: String,
+    showProgressBar: Boolean = true,
     onExpand: () -> Unit,
     onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -1230,29 +1406,33 @@ private fun MiniPlayerBar(
                     )
                 }
             }
-            if (isBuffering) {
-                LinearProgressIndicator(
-                    color = if (p.isLight) p.ink else p.accent,
-                    trackColor = p.ink.copy(alpha = 0.15f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                )
+            if (showProgressBar) {
+                if (isBuffering) {
+                    LinearProgressIndicator(
+                        color = if (p.isLight) p.ink else p.accent,
+                        trackColor = p.ink.copy(alpha = 0.15f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = if (p.isLight) p.ink else p.accent,
+                        trackColor = p.ink.copy(alpha = 0.15f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
             } else {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = if (p.isLight) p.ink else p.accent,
-                    trackColor = p.ink.copy(alpha = 0.15f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                )
+                Spacer(modifier = Modifier.height(2.dp))
             }
-            Spacer(modifier = Modifier.height(2.dp))
         }
     }
 }

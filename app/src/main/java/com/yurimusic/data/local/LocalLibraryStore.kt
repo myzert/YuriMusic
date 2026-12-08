@@ -22,9 +22,16 @@ package com.yurimusic.data.local
 
 import android.content.Context
 import com.yurimusic.data.model.AudioQuality
+import com.yurimusic.data.model.AudioNormalizerLevel
+import com.yurimusic.data.model.DiscordOnlineStatus
+import com.yurimusic.data.model.DownloadedTrackEntry
+import com.yurimusic.data.model.LyricLine
+import com.yurimusic.data.model.LyricsFontScale
 import com.yurimusic.data.model.PlayerMode
 import com.yurimusic.data.model.RepeatMode
 import com.yurimusic.data.model.SavedPlaybackState
+import com.yurimusic.data.model.SearchHistoryEntry
+import com.yurimusic.data.model.SearchHistoryType
 import com.yurimusic.data.model.VideoQuality
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
@@ -373,11 +380,17 @@ class LocalLibraryStore(context: Context) {
         }
     }
 
-    // --- Generic boolean settings (playback / display toggles) ---
+    // --- Generic boolean / int / string settings (playback / display / RPC toggles) ---
     fun getFlag(key: String, default: Boolean): Boolean = prefs.getBoolean("flag_$key", default)
 
     fun setFlag(key: String, value: Boolean) {
         prefs.edit().putBoolean("flag_$key", value).apply()
+    }
+
+    fun getInt(key: String, default: Int): Int = prefs.getInt("int_$key", default)
+
+    fun setInt(key: String, value: Int) {
+        prefs.edit().putInt("int_$key", value).apply()
     }
 
     fun getPrefString(key: String): String? = prefs.getString("str_$key", null)
@@ -386,6 +399,208 @@ class LocalLibraryStore(context: Context) {
         prefs.edit().apply {
             if (value == null) remove("str_$key") else putString("str_$key", value)
         }.apply()
+    }
+
+    // --- Spotify-style Direct Search History ---
+    fun getDirectSearchHistory(): List<SearchHistoryEntry> {
+        val raw = prefs.getString(KEY_DIRECT_SEARCH_HISTORY, null)
+        if (raw == null) {
+            // Migrate legacy string-only queries smoothly
+            return getSearchHistory().map { q ->
+                SearchHistoryEntry(
+                    key = "q_${q.lowercase()}",
+                    type = SearchHistoryType.QUERY,
+                    title = q,
+                    query = q
+                )
+            }
+        }
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<SearchHistoryEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val key = obj.optString("key")
+                val type = SearchHistoryType.entries.firstOrNull { it.name == obj.optString("type") }
+                    ?: SearchHistoryType.QUERY
+                val title = obj.optString("title")
+                if (key.isBlank() || title.isBlank()) continue
+                val track = jsonToTrack(obj.optJSONObject("track"))
+                val artistObj = obj.optJSONObject("artist")
+                val artist = artistObj?.let {
+                    YuriArtist(
+                        id = it.optString("id"),
+                        name = it.optString("name"),
+                        subtitle = it.optString("subtitle", "Artist"),
+                        thumbnailUrl = it.optString("thumbnailUrl"),
+                        browseId = it.optString("browseId").takeIf { b -> b.isNotBlank() }
+                    )
+                }
+                val plObj = obj.optJSONObject("playlist")
+                val playlist = plObj?.let {
+                    YuriPlaylist(
+                        id = it.optString("id"),
+                        browseId = it.optString("browseId", it.optString("id")),
+                        title = it.optString("title"),
+                        subtitle = it.optString("subtitle"),
+                        thumbnailUrl = it.optString("thumbnailUrl")
+                    )
+                }
+                list.add(
+                    SearchHistoryEntry(
+                        key = key,
+                        type = type,
+                        title = title,
+                        subtitle = obj.optString("subtitle"),
+                        thumbnailUrl = obj.optString("thumbnailUrl"),
+                        track = track,
+                        artist = artist,
+                        playlist = playlist,
+                        query = obj.optString("query").takeIf { it.isNotBlank() },
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addDirectSearchHistory(entry: SearchHistoryEntry, maxItems: Int = 20): List<SearchHistoryEntry> {
+        val current = getDirectSearchHistory().filterNot { it.key.equals(entry.key, ignoreCase = true) }
+        val updated = (listOf(entry.copy(timestamp = System.currentTimeMillis())) + current)
+            .take(maxItems.coerceIn(5, 60))
+        saveDirectSearchHistory(updated)
+        return updated
+    }
+
+    fun removeDirectSearchHistory(key: String): List<SearchHistoryEntry> {
+        val updated = getDirectSearchHistory().filterNot { it.key == key }
+        saveDirectSearchHistory(updated)
+        return updated
+    }
+
+    fun clearAllSearchHistory() {
+        prefs.edit()
+            .remove(KEY_SEARCH_HISTORY)
+            .remove(KEY_DIRECT_SEARCH_HISTORY)
+            .apply()
+    }
+
+    private fun saveDirectSearchHistory(entries: List<SearchHistoryEntry>) {
+        val arr = JSONArray()
+        entries.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("key", e.key)
+                put("type", e.type.name)
+                put("title", e.title)
+                put("subtitle", e.subtitle)
+                put("thumbnailUrl", e.thumbnailUrl)
+                e.track?.let { put("track", trackToJson(it)) }
+                e.artist?.let { a ->
+                    put("artist", JSONObject().apply {
+                        put("id", a.id)
+                        put("name", a.name)
+                        put("subtitle", a.subtitle)
+                        put("thumbnailUrl", a.thumbnailUrl)
+                        put("browseId", a.browseId ?: "")
+                    })
+                }
+                e.playlist?.let { pl ->
+                    put("playlist", JSONObject().apply {
+                        put("id", pl.id)
+                        put("browseId", pl.browseId)
+                        put("title", pl.title)
+                        put("subtitle", pl.subtitle)
+                        put("thumbnailUrl", pl.thumbnailUrl)
+                    })
+                }
+                put("query", e.query ?: "")
+                put("timestamp", e.timestamp)
+            })
+        }
+        prefs.edit().putString(KEY_DIRECT_SEARCH_HISTORY, arr.toString()).apply()
+    }
+
+    // --- Offline Downloads Index ---
+    fun getDownloadedTracks(): List<DownloadedTrackEntry> {
+        val raw = prefs.getString(KEY_DOWNLOADED_TRACKS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<DownloadedTrackEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val track = jsonToTrack(obj.optJSONObject("track")) ?: continue
+                val path = obj.optString("filePath")
+                if (path.isBlank()) continue
+                val quality = AudioQuality.entries.firstOrNull { it.name == obj.optString("quality") }
+                    ?: AudioQuality.HIGH
+                list.add(
+                    DownloadedTrackEntry(
+                        track = track,
+                        filePath = path,
+                        fileSizeBytes = obj.optLong("fileSizeBytes", 0L),
+                        downloadedAt = obj.optLong("downloadedAt", 0L),
+                        quality = quality
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveDownloadedTracks(entries: List<DownloadedTrackEntry>) {
+        val arr = JSONArray()
+        entries.forEach { d ->
+            arr.put(JSONObject().apply {
+                put("track", trackToJson(d.track))
+                put("filePath", d.filePath)
+                put("fileSizeBytes", d.fileSizeBytes)
+                put("downloadedAt", d.downloadedAt)
+                put("quality", d.quality.name)
+            })
+        }
+        prefs.edit().putString(KEY_DOWNLOADED_TRACKS, arr.toString()).apply()
+    }
+
+    // --- Discord & Extra Settings Enum Helpers ---
+    fun getDiscordOnlineStatus(): DiscordOnlineStatus =
+        prefs.getString(KEY_DISCORD_STATUS, null)?.let { name ->
+            DiscordOnlineStatus.entries.firstOrNull { it.name == name }
+        } ?: DiscordOnlineStatus.ONLINE
+
+    fun setDiscordOnlineStatus(status: DiscordOnlineStatus) {
+        prefs.edit().putString(KEY_DISCORD_STATUS, status.name).apply()
+    }
+
+    fun getLyricsFontScale(): LyricsFontScale =
+        prefs.getString(KEY_LYRICS_FONT_SCALE, null)?.let { name ->
+            LyricsFontScale.entries.firstOrNull { it.name == name }
+        } ?: LyricsFontScale.NORMAL
+
+    fun setLyricsFontScale(scale: LyricsFontScale) {
+        prefs.edit().putString(KEY_LYRICS_FONT_SCALE, scale.name).apply()
+    }
+
+    fun getAudioNormalizerLevel(): AudioNormalizerLevel =
+        prefs.getString(KEY_NORMALIZER_LEVEL, null)?.let { name ->
+            AudioNormalizerLevel.entries.firstOrNull { it.name == name }
+        } ?: AudioNormalizerLevel.MEDIUM
+
+    fun setAudioNormalizerLevel(level: AudioNormalizerLevel) {
+        prefs.edit().putString(KEY_NORMALIZER_LEVEL, level.name).apply()
+    }
+
+    fun getDownloadAudioQuality(): AudioQuality =
+        prefs.getString(KEY_DOWNLOAD_QUALITY, null)?.let { name ->
+            AudioQuality.entries.firstOrNull { it.name == name }
+        } ?: AudioQuality.HIGH
+
+    fun setDownloadAudioQuality(quality: AudioQuality) {
+        prefs.edit().putString(KEY_DOWNLOAD_QUALITY, quality.name).apply()
     }
 
     fun getPlaylists(): List<YuriPlaylist> {
@@ -645,5 +860,11 @@ class LocalLibraryStore(context: Context) {
         private const val KEY_VIDEO_QUALITY = "video_quality"
         private const val KEY_REPEAT_MODE = "repeat_mode"
         private const val KEY_SHUFFLE = "shuffle_enabled"
+        private const val KEY_DIRECT_SEARCH_HISTORY = "direct_search_history"
+        private const val KEY_DOWNLOADED_TRACKS = "downloaded_tracks"
+        private const val KEY_DISCORD_STATUS = "discord_online_status"
+        private const val KEY_LYRICS_FONT_SCALE = "lyrics_font_scale"
+        private const val KEY_NORMALIZER_LEVEL = "audio_normalizer_level"
+        private const val KEY_DOWNLOAD_QUALITY = "download_audio_quality"
     }
 }

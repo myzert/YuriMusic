@@ -38,15 +38,22 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.yurimusic.data.api.PlaylistImporterAndLyrics
 import com.yurimusic.data.api.YouTubeMusicClient
 import com.yurimusic.data.local.LocalLibraryStore
+import com.yurimusic.data.local.OfflineDownloadManager
+import com.yurimusic.data.model.AudioNormalizerLevel
 import com.yurimusic.data.model.AudioQuality
+import com.yurimusic.data.model.DiscordOnlineStatus
+import com.yurimusic.data.model.DownloadedTrackEntry
 import com.yurimusic.data.model.EqualizerPreset
 import com.yurimusic.data.model.HomeShelf
 import com.yurimusic.data.model.LibrarySortOption
 import com.yurimusic.data.model.LyricLine
+import com.yurimusic.data.model.LyricsFontScale
 import com.yurimusic.data.model.MoodPreset
 import com.yurimusic.data.model.PlayerMode
 import com.yurimusic.data.model.RepeatMode
 import com.yurimusic.data.model.SearchFilter
+import com.yurimusic.data.model.SearchHistoryEntry
+import com.yurimusic.data.model.SearchHistoryType
 import com.yurimusic.data.model.SearchResults
 import com.yurimusic.data.model.StreamResult
 import com.yurimusic.data.model.SubtitleCue
@@ -55,6 +62,9 @@ import com.yurimusic.data.model.VideoSubtitleTrack
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
+import com.yurimusic.discord.DiscordRpcConfig
+import com.yurimusic.discord.DiscordRpcConnectionState
+import com.yurimusic.discord.DiscordRpcManager
 import com.yurimusic.player.YuriMediaService
 import com.yurimusic.widget.YuriMusicWidgetProvider
 import kotlinx.coroutines.Job
@@ -67,6 +77,106 @@ import kotlinx.coroutines.launch
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = LocalLibraryStore(application)
+    private val offlineManager = OfflineDownloadManager(application, store)
+
+    // --- Discord Rich Presence ("Listening to YuriMusic") ---
+    private val _discordRpcEnabled = MutableStateFlow(store.getFlag("discord_rpc_enabled", false))
+    val discordRpcEnabled: StateFlow<Boolean> = _discordRpcEnabled.asStateFlow()
+
+    private val _discordRpcWarningAccepted = MutableStateFlow(store.getFlag("discord_rpc_warning_accepted", false))
+    val discordRpcWarningAccepted: StateFlow<Boolean> = _discordRpcWarningAccepted.asStateFlow()
+
+    private val _discordToken = MutableStateFlow(store.getPrefString("discord_token").orEmpty())
+    val discordToken: StateFlow<String> = _discordToken.asStateFlow()
+
+    private val _discordOnlineStatus = MutableStateFlow(store.getDiscordOnlineStatus())
+    val discordOnlineStatus: StateFlow<DiscordOnlineStatus> = _discordOnlineStatus.asStateFlow()
+
+    private val _discordAppName = MutableStateFlow(store.getPrefString("discord_app_name") ?: "YuriMusic")
+    val discordAppName: StateFlow<String> = _discordAppName.asStateFlow()
+
+    private val _discordShowTimestamps = MutableStateFlow(store.getFlag("discord_show_timestamps", true))
+    val discordShowTimestamps: StateFlow<Boolean> = _discordShowTimestamps.asStateFlow()
+
+    private val _discordHideWhenPaused = MutableStateFlow(store.getFlag("discord_hide_when_paused", false))
+    val discordHideWhenPaused: StateFlow<Boolean> = _discordHideWhenPaused.asStateFlow()
+
+    private val _discordShowAlbum = MutableStateFlow(store.getFlag("discord_show_album", true))
+    val discordShowAlbum: StateFlow<Boolean> = _discordShowAlbum.asStateFlow()
+
+    val discordRpcConnectionState: StateFlow<DiscordRpcConnectionState> = DiscordRpcManager.connectionState
+
+    // --- Lyrics Copy & Display Settings ---
+    private val _enableLyricsCopy = MutableStateFlow(store.getFlag("enable_lyrics_copy", false))
+    val enableLyricsCopy: StateFlow<Boolean> = _enableLyricsCopy.asStateFlow()
+
+    private val _lyricsCopyIncludeHeader = MutableStateFlow(store.getFlag("lyrics_copy_include_header", true))
+    val lyricsCopyIncludeHeader: StateFlow<Boolean> = _lyricsCopyIncludeHeader.asStateFlow()
+
+    private val _lyricsTapLineToCopy = MutableStateFlow(store.getFlag("lyrics_tap_line_copy", true))
+    val lyricsTapLineToCopy: StateFlow<Boolean> = _lyricsTapLineToCopy.asStateFlow()
+
+    private val _lyricsFontScale = MutableStateFlow(store.getLyricsFontScale())
+    val lyricsFontScale: StateFlow<LyricsFontScale> = _lyricsFontScale.asStateFlow()
+
+    // --- Offline Downloads Settings & State ---
+    private val _enableOfflineDownloads = MutableStateFlow(store.getFlag("enable_offline_downloads", true))
+    val enableOfflineDownloads: StateFlow<Boolean> = _enableOfflineDownloads.asStateFlow()
+
+    private val _wifiOnlyDownload = MutableStateFlow(store.getFlag("wifi_only_download", false))
+    val wifiOnlyDownload: StateFlow<Boolean> = _wifiOnlyDownload.asStateFlow()
+
+    private val _preferOfflinePlayback = MutableStateFlow(store.getFlag("prefer_offline_playback", true))
+    val preferOfflinePlayback: StateFlow<Boolean> = _preferOfflinePlayback.asStateFlow()
+
+    private val _saveOfflineLyrics = MutableStateFlow(store.getFlag("save_offline_lyrics", true))
+    val saveOfflineLyrics: StateFlow<Boolean> = _saveOfflineLyrics.asStateFlow()
+
+    private val _downloadAudioQuality = MutableStateFlow(store.getDownloadAudioQuality())
+    val downloadAudioQuality: StateFlow<AudioQuality> = _downloadAudioQuality.asStateFlow()
+
+    private val _showOfflineBadge = MutableStateFlow(store.getFlag("show_offline_badge", true))
+    val showOfflineBadge: StateFlow<Boolean> = _showOfflineBadge.asStateFlow()
+
+    private val _showQuickDownloadInPlayer = MutableStateFlow(store.getFlag("show_quick_download_player", true))
+    val showQuickDownloadInPlayer: StateFlow<Boolean> = _showQuickDownloadInPlayer.asStateFlow()
+
+    val downloadedTracks: StateFlow<List<DownloadedTrackEntry>> = offlineManager.downloads
+    val downloadProgress: StateFlow<Map<String, Float>> = offlineManager.activeProgress
+
+    // --- Spotify-style Direct Search History Settings ---
+    private val _enableDirectSearchHistory = MutableStateFlow(store.getFlag("enable_direct_search_history", true))
+    val enableDirectSearchHistory: StateFlow<Boolean> = _enableDirectSearchHistory.asStateFlow()
+
+    private val _enableQuerySearchHistory = MutableStateFlow(store.getFlag("enable_query_search_history", true))
+    val enableQuerySearchHistory: StateFlow<Boolean> = _enableQuerySearchHistory.asStateFlow()
+
+    private val _searchHistoryLimit = MutableStateFlow(store.getInt("search_history_limit", 20))
+    val searchHistoryLimit: StateFlow<Int> = _searchHistoryLimit.asStateFlow()
+
+    private val _directSearchHistory = MutableStateFlow(store.getDirectSearchHistory())
+    val directSearchHistory: StateFlow<List<SearchHistoryEntry>> = _directSearchHistory.asStateFlow()
+
+    // --- Audio & Privacy Extras ---
+    private val _privateSession = MutableStateFlow(store.getFlag("private_session", false))
+    val privateSession: StateFlow<Boolean> = _privateSession.asStateFlow()
+
+    private val _audioNormalizerEnabled = MutableStateFlow(store.getFlag("audio_normalizer", false))
+    val audioNormalizerEnabled: StateFlow<Boolean> = _audioNormalizerEnabled.asStateFlow()
+
+    private val _audioNormalizerLevel = MutableStateFlow(store.getAudioNormalizerLevel())
+    val audioNormalizerLevel: StateFlow<AudioNormalizerLevel> = _audioNormalizerLevel.asStateFlow()
+
+    private val _smoothFadeEnabled = MutableStateFlow(store.getFlag("smooth_fade_play_pause", true))
+    val smoothFadeEnabled: StateFlow<Boolean> = _smoothFadeEnabled.asStateFlow()
+
+    private val _autoSkipErrorEnabled = MutableStateFlow(store.getFlag("auto_skip_error", true))
+    val autoSkipErrorEnabled: StateFlow<Boolean> = _autoSkipErrorEnabled.asStateFlow()
+
+    private val _showMiniPlayerProgress = MutableStateFlow(store.getFlag("show_mini_player_progress", true))
+    val showMiniPlayerProgress: StateFlow<Boolean> = _showMiniPlayerProgress.asStateFlow()
+
+    private var fadeJob: Job? = null
 
     // --- Onboarding & Taste State ---
     private val _showOnboarding = MutableStateFlow(!store.isOnboardingDone())
@@ -203,11 +313,251 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeSearchHistoryItem(query: String) {
         _searchHistory.value = store.removeSearchQuery(query)
+        _directSearchHistory.value = store.removeDirectSearchHistory("q_${query.trim().lowercase()}")
+    }
+
+    fun removeDirectSearchHistoryEntry(key: String) {
+        _directSearchHistory.value = store.removeDirectSearchHistory(key)
+        if (key.startsWith("q_")) {
+            val q = key.removePrefix("q_")
+            _searchHistory.value = store.removeSearchQuery(q)
+        }
     }
 
     fun clearSearchHistory() {
-        store.clearSearchHistory()
+        store.clearAllSearchHistory()
         _searchHistory.value = emptyList()
+        _directSearchHistory.value = emptyList()
+    }
+
+    // --- Discord RPC Controls ---
+    private fun pushDiscordConfig() {
+        DiscordRpcManager.applyConfig(
+            DiscordRpcConfig(
+                enabled = _discordRpcEnabled.value,
+                token = _discordToken.value,
+                onlineStatus = _discordOnlineStatus.value,
+                appName = _discordAppName.value,
+                showTimestamps = _discordShowTimestamps.value,
+                hideWhenPaused = _discordHideWhenPaused.value,
+                showAlbumAndMode = _discordShowAlbum.value
+            )
+        )
+    }
+
+    private fun syncDiscordPlayback() {
+        val pos = mediaController?.currentPosition?.takeIf { it >= 0L } ?: _positionMs.value
+        val dur = mediaController?.duration?.takeIf { it > 0L } ?: _durationMs.value
+        DiscordRpcManager.updatePlayback(
+            track = _currentTrack.value,
+            playing = _isPlaying.value,
+            posMs = pos,
+            durMs = dur,
+            isPrivateSession = _privateSession.value
+        )
+    }
+
+    suspend fun testDiscordTokenConnection(token: String): Result<String> =
+        DiscordRpcManager.verifyConnection(token)
+
+    fun enableDiscordRpc(token: String, acceptWarning: Boolean) {
+        val clean = token.trim().removeSurrounding("\"")
+        _discordToken.value = clean
+        store.setPrefString("discord_token", clean)
+        if (acceptWarning) {
+            _discordRpcWarningAccepted.value = true
+            store.setFlag("discord_rpc_warning_accepted", true)
+        }
+        _discordRpcEnabled.value = true
+        store.setFlag("discord_rpc_enabled", true)
+        pushDiscordConfig()
+        syncDiscordPlayback()
+    }
+
+    fun disableDiscordRpc() {
+        _discordRpcEnabled.value = false
+        store.setFlag("discord_rpc_enabled", false)
+        pushDiscordConfig()
+    }
+
+    fun updateDiscordToken(token: String) {
+        val clean = token.trim().removeSurrounding("\"")
+        _discordToken.value = clean
+        store.setPrefString("discord_token", clean)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordOnlineStatus(status: DiscordOnlineStatus) {
+        _discordOnlineStatus.value = status
+        store.setDiscordOnlineStatus(status)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordAppName(name: String) {
+        val clean = name.trim().ifBlank { "YuriMusic" }
+        _discordAppName.value = clean
+        store.setPrefString("discord_app_name", clean)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordShowTimestamps(v: Boolean) {
+        _discordShowTimestamps.value = v
+        store.setFlag("discord_show_timestamps", v)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordHideWhenPaused(v: Boolean) {
+        _discordHideWhenPaused.value = v
+        store.setFlag("discord_hide_when_paused", v)
+        pushDiscordConfig()
+    }
+
+    fun setDiscordShowAlbum(v: Boolean) {
+        _discordShowAlbum.value = v
+        store.setFlag("discord_show_album", v)
+        pushDiscordConfig()
+    }
+
+    // --- Lyrics Copy & Display Settings ---
+    fun setEnableLyricsCopy(v: Boolean) {
+        _enableLyricsCopy.value = v
+        store.setFlag("enable_lyrics_copy", v)
+    }
+
+    fun setLyricsCopyIncludeHeader(v: Boolean) {
+        _lyricsCopyIncludeHeader.value = v
+        store.setFlag("lyrics_copy_include_header", v)
+    }
+
+    fun setLyricsTapLineToCopy(v: Boolean) {
+        _lyricsTapLineToCopy.value = v
+        store.setFlag("lyrics_tap_line_copy", v)
+    }
+
+    fun setLyricsFontScale(scale: LyricsFontScale) {
+        _lyricsFontScale.value = scale
+        store.setLyricsFontScale(scale)
+    }
+
+    // --- Offline Downloads Controls ---
+    fun setEnableOfflineDownloads(v: Boolean) {
+        _enableOfflineDownloads.value = v
+        store.setFlag("enable_offline_downloads", v)
+    }
+
+    fun setWifiOnlyDownload(v: Boolean) {
+        _wifiOnlyDownload.value = v
+        store.setFlag("wifi_only_download", v)
+    }
+
+    fun setPreferOfflinePlayback(v: Boolean) {
+        _preferOfflinePlayback.value = v
+        store.setFlag("prefer_offline_playback", v)
+    }
+
+    fun setSaveOfflineLyrics(v: Boolean) {
+        _saveOfflineLyrics.value = v
+        store.setFlag("save_offline_lyrics", v)
+    }
+
+    fun setDownloadAudioQuality(q: AudioQuality) {
+        _downloadAudioQuality.value = q
+        store.setDownloadAudioQuality(q)
+    }
+
+    fun setShowOfflineBadge(v: Boolean) {
+        _showOfflineBadge.value = v
+        store.setFlag("show_offline_badge", v)
+    }
+
+    fun setShowQuickDownloadInPlayer(v: Boolean) {
+        _showQuickDownloadInPlayer.value = v
+        store.setFlag("show_quick_download_player", v)
+    }
+
+    fun getOfflineStorageBytes(): Long = offlineManager.totalStorageBytes()
+
+    fun isTrackDownloaded(trackId: String): Boolean = offlineManager.getOfflineFile(trackId) != null
+
+    fun downloadTrack(track: YuriTrack, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        if (!_enableOfflineDownloads.value) {
+            onResult(false, "Aktifkan fitur Download Offline di Pengaturan terlebih dahulu.")
+            return
+        }
+        viewModelScope.launch {
+            val res = offlineManager.downloadTrack(
+                track = track,
+                quality = _downloadAudioQuality.value,
+                wifiOnly = _wifiOnlyDownload.value,
+                saveLyrics = _saveOfflineLyrics.value
+            )
+            res.onSuccess {
+                onResult(true, "\"${track.title}\" tersimpan untuk offline")
+            }.onFailure { err ->
+                val msg = err.message ?: "Gagal mengunduh lagu"
+                _errorBanner.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun removeOfflineTrack(trackId: String) {
+        offlineManager.removeDownload(trackId)
+    }
+
+    fun clearAllOfflineDownloads() {
+        offlineManager.clearAllDownloads()
+    }
+
+    // --- Search History Settings Controls ---
+    fun setEnableDirectSearchHistory(v: Boolean) {
+        _enableDirectSearchHistory.value = v
+        store.setFlag("enable_direct_search_history", v)
+    }
+
+    fun setEnableQuerySearchHistory(v: Boolean) {
+        _enableQuerySearchHistory.value = v
+        store.setFlag("enable_query_search_history", v)
+    }
+
+    fun setSearchHistoryLimit(limit: Int) {
+        val safe = limit.coerceIn(5, 60)
+        _searchHistoryLimit.value = safe
+        store.setInt("search_history_limit", safe)
+    }
+
+    // --- Audio & Privacy Extra Settings ---
+    fun setPrivateSession(v: Boolean) {
+        _privateSession.value = v
+        store.setFlag("private_session", v)
+        syncDiscordPlayback()
+    }
+
+    fun setAudioNormalizerEnabled(v: Boolean) {
+        _audioNormalizerEnabled.value = v
+        store.setFlag("audio_normalizer", v)
+        com.yurimusic.audio.YuriEqEngine.setNormalizer(v, _audioNormalizerLevel.value.gainMb)
+    }
+
+    fun setAudioNormalizerLevel(level: AudioNormalizerLevel) {
+        _audioNormalizerLevel.value = level
+        store.setAudioNormalizerLevel(level)
+        com.yurimusic.audio.YuriEqEngine.setNormalizer(_audioNormalizerEnabled.value, level.gainMb)
+    }
+
+    fun setSmoothFadeEnabled(v: Boolean) {
+        _smoothFadeEnabled.value = v
+        store.setFlag("smooth_fade_play_pause", v)
+    }
+
+    fun setAutoSkipErrorEnabled(v: Boolean) {
+        _autoSkipErrorEnabled.value = v
+        store.setFlag("auto_skip_error", v)
+    }
+
+    fun setShowMiniPlayerProgress(v: Boolean) {
+        _showMiniPlayerProgress.value = v
+        store.setFlag("show_mini_player_progress", v)
     }
 
     fun clearListeningHistory() {
@@ -577,6 +927,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         restoreLastPlaybackIfNeeded()
         connectMediaService()
+        pushDiscordConfig()
+        syncDiscordPlayback()
         loadHome()
         startProgressTicker()
         // Look for a new version a few seconds after start-up (doesn't slow the launch)
@@ -683,6 +1035,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _currentTrack.value?.let { t ->
                             YuriMusicWidgetProvider.refreshAll(getApplication(), t.title, t.artist, playing)
                         }
+                        syncDiscordPlayback()
                     }
                 }
                 syncPlayingState()
@@ -713,6 +1066,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val d = controller.duration
                             if (d > 0) _durationMs.value = d
                             consecutiveFailures = 0
+                            syncDiscordPlayback()
                             ensureEndlessQueue()
                         } else if (playbackState == Player.STATE_ENDED) {
                             handleTrackEnded()
@@ -1188,7 +1542,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Save the current query to Recent searches (called when a result is used). */
     fun rememberSearchQuery() {
         val q = _searchQuery.value.trim()
-        if (q.isNotBlank()) _searchHistory.value = store.addSearchQuery(q)
+        if (q.isNotBlank() && _enableQuerySearchHistory.value) {
+            _searchHistory.value = store.addSearchQuery(q)
+            if (_enableDirectSearchHistory.value) {
+                _directSearchHistory.value = store.addDirectSearchHistory(
+                    SearchHistoryEntry(
+                        key = "q_${q.lowercase()}",
+                        type = SearchHistoryType.QUERY,
+                        title = q,
+                        query = q
+                    ),
+                    maxItems = _searchHistoryLimit.value
+                )
+            }
+        }
+    }
+
+    fun recordSearchTrack(track: YuriTrack) {
+        if (!_enableDirectSearchHistory.value) {
+            rememberSearchQuery()
+            return
+        }
+        _directSearchHistory.value = store.addDirectSearchHistory(
+            SearchHistoryEntry(
+                key = "tr_${track.id}",
+                type = SearchHistoryType.TRACK,
+                title = track.title,
+                subtitle = if (track.isVideo) "Video • ${track.artist}" else "Song • ${track.artist}",
+                thumbnailUrl = track.highResThumbnail,
+                track = track
+            ),
+            maxItems = _searchHistoryLimit.value
+        )
+    }
+
+    fun recordSearchArtist(artist: YuriArtist) {
+        if (!_enableDirectSearchHistory.value) {
+            rememberSearchQuery()
+            return
+        }
+        val aid = artist.browseId?.takeIf { it.isNotBlank() } ?: artist.name.lowercase()
+        _directSearchHistory.value = store.addDirectSearchHistory(
+            SearchHistoryEntry(
+                key = "art_$aid",
+                type = SearchHistoryType.ARTIST,
+                title = artist.name,
+                subtitle = "Artist",
+                thumbnailUrl = artist.thumbnailUrl,
+                artist = artist
+            ),
+            maxItems = _searchHistoryLimit.value
+        )
+    }
+
+    fun recordSearchPlaylist(playlist: YuriPlaylist) {
+        if (!_enableDirectSearchHistory.value) {
+            rememberSearchQuery()
+            return
+        }
+        _directSearchHistory.value = store.addDirectSearchHistory(
+            SearchHistoryEntry(
+                key = "pl_${playlist.id}",
+                type = SearchHistoryType.PLAYLIST,
+                title = playlist.title,
+                subtitle = playlist.subtitle.ifBlank { "Playlist" },
+                thumbnailUrl = playlist.thumbnailUrl,
+                playlist = playlist
+            ),
+            maxItems = _searchHistoryLimit.value
+        )
     }
 
     fun setSearchFilter(filter: SearchFilter) {
@@ -1205,7 +1627,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isBlank()) return
         _searchQuery.value = clean
         _searchSuggestions.value = emptyList()
-        _searchHistory.value = store.addSearchQuery(clean)
+        if (_enableQuerySearchHistory.value) {
+            _searchHistory.value = store.addSearchQuery(clean)
+            if (_enableDirectSearchHistory.value) {
+                _directSearchHistory.value = store.addDirectSearchHistory(
+                    SearchHistoryEntry(
+                        key = "q_${clean.lowercase()}",
+                        type = SearchHistoryType.QUERY,
+                        title = clean,
+                        query = clean
+                    ),
+                    maxItems = _searchHistoryLimit.value
+                )
+            }
+        }
 
         suggestionJob?.cancel()
         searchJob?.cancel()
@@ -1449,7 +1884,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun recordTrackPlayed(track: YuriTrack) {
-        if (track.title.startsWith("Loading")) return
+        if (_privateSession.value || track.title.startsWith("Loading")) return
         val toVideoHistory = track.isGeneralVideo || (track.isVideo && _separateVideoHistory.value)
         if (toVideoHistory) {
             _videoHistoryTracks.value = store.recordVideoHistory(track)
@@ -1484,8 +1919,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _errorBanner.value = null
         recordTrackPlayed(track)
         persistPlaybackSnapshot()
+        syncDiscordPlayback()
 
         playJob = viewModelScope.launch {
+            val offlineFile = offlineManager.getOfflineFile(track.id)
+            val cachedLyrics = offlineManager.getOfflineLyrics(track.id)
+            if (cachedLyrics != null) {
+                _syncedLyrics.value = cachedLyrics.first
+                _lyricsText.value = cachedLyrics.second
+            }
+
+            if (offlineFile != null && (_preferOfflinePlayback.value || !offlineManager.isNetworkAvailable())) {
+                _hasVideoAvailable.value = false
+                if (_playerMode.value == PlayerMode.VIDEO) {
+                    _playerMode.value = PlayerMode.AUDIO
+                }
+                playUrlOnController(Uri.fromFile(offlineFile).toString(), track, startPositionMs = resumePositionMs)
+                if (offlineManager.isNetworkAvailable()) {
+                    launch {
+                        val upNext = runCatching { YouTubeMusicClient.getUpNextQueue(track.id, playlistId) }.getOrNull()
+                        if (fetchUpNext && upNext != null && upNext.tracks.isNotEmpty()) {
+                            val merged = (listOf(track) + upNext.tracks.filterNot { it.id == track.id })
+                            _queue.value = merged
+                            _currentIndex.value = 0
+                            persistPlaybackSnapshot()
+                        }
+                        if (cachedLyrics == null && upNext != null && !track.isGeneralVideo) {
+                            _isLyricsLoading.value = true
+                            val (lrcLines, plainText) = PlaylistImporterAndLyrics.getSyncedLyrics(
+                                title = track.title,
+                                artist = track.artist,
+                                lyricsBrowseId = upNext.lyricsBrowseId
+                            )
+                            _syncedLyrics.value = lrcLines
+                            _lyricsText.value = plainText
+                            _isLyricsLoading.value = false
+                        }
+                    }
+                }
+                return@launch
+            }
+
             // Fetch Up Next queue + Synced LRC / YT Music Lyrics in parallel
             launch {
                 if (track.isGeneralVideo) {
@@ -1744,14 +2218,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         // Use playWhenReady, not isPlaying: isPlaying is false while buffering,
         // which made "pause" during loading call play() again (nothing happened).
+        fadeJob?.cancel()
         if (controller.playWhenReady && controller.playbackState != Player.STATE_ENDED) {
-            controller.pause()
-            _isPlaying.value = false
-            persistPlaybackSnapshot()
+            if (_smoothFadeEnabled.value) {
+                fadeJob = viewModelScope.launch {
+                    val steps = 6
+                    for (i in steps - 1 downTo 0) {
+                        controller.volume = i.toFloat() / steps
+                        delay(25)
+                    }
+                    controller.pause()
+                    controller.volume = 1f
+                    _isPlaying.value = false
+                    persistPlaybackSnapshot()
+                    syncDiscordPlayback()
+                }
+            } else {
+                controller.pause()
+                _isPlaying.value = false
+                persistPlaybackSnapshot()
+                syncDiscordPlayback()
+            }
         } else {
             if (controller.playbackState == Player.STATE_ENDED) controller.seekTo(0L)
-            controller.play()
-            _isPlaying.value = true
+            if (_smoothFadeEnabled.value) {
+                controller.volume = 0f
+                controller.play()
+                _isPlaying.value = true
+                syncDiscordPlayback()
+                fadeJob = viewModelScope.launch {
+                    val steps = 6
+                    for (i in 1..steps) {
+                        controller.volume = i.toFloat() / steps
+                        delay(25)
+                    }
+                }
+            } else {
+                controller.volume = 1f
+                controller.play()
+                _isPlaying.value = true
+                syncDiscordPlayback()
+            }
         }
     }
 
@@ -1759,6 +2266,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mediaController?.seekTo(ms.coerceAtLeast(0L))
         _positionMs.value = ms.coerceAtLeast(0L)
         persistPlaybackSnapshot()
+        syncDiscordPlayback()
     }
 
     fun togglePlayerMode() {
@@ -1916,6 +2424,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** A song couldn't be loaded: skip it automatically (Spotify-style), but don't loop forever. */
     private fun skipUnplayable(track: YuriTrack) {
+        if (!_autoSkipErrorEnabled.value) {
+            _errorBanner.value = "Gagal memutar \"${track.title}\". Periksa koneksi atau unduh untuk offline."
+            return
+        }
         consecutiveFailures++
         if (consecutiveFailures >= 5) {
             consecutiveFailures = 0
@@ -2135,6 +2647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         persistPlaybackSnapshot()
+        DiscordRpcManager.shutdown()
         mediaController?.release()
         super.onCleared()
     }

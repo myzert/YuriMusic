@@ -48,20 +48,30 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -71,6 +81,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,19 +93,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
+import com.yurimusic.data.model.AudioNormalizerLevel
 import com.yurimusic.data.model.AudioQuality
+import com.yurimusic.data.model.DiscordOnlineStatus
+import com.yurimusic.data.model.LyricsFontScale
 import com.yurimusic.data.model.VideoQuality
+import com.yurimusic.discord.DiscordRpcConnectionState
+import com.yurimusic.discord.DiscordRpcManager
 import com.yurimusic.ui.components.BrutalistChip
 import com.yurimusic.ui.components.DevicePickerSheet
 import com.yurimusic.ui.theme.AccentColorPresets
 import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.util.DeviceSupport
+import kotlinx.coroutines.launch
 
 /** All toggles/values shown on the Settings screen. */
 data class SettingsState(
@@ -118,7 +137,43 @@ data class SettingsState(
     val autoResumeOnLaunch: Boolean = false,
     val updateState: com.yurimusic.update.UpdateState = com.yurimusic.update.UpdateState.Idle,
     val autoCheckUpdates: Boolean = true,
-    val updateNotifications: Boolean = true
+    val updateNotifications: Boolean = true,
+    // Discord Rich Presence
+    val discordRpcEnabled: Boolean = false,
+    val discordRpcWarningAccepted: Boolean = false,
+    val discordToken: String = "",
+    val discordOnlineStatus: DiscordOnlineStatus = DiscordOnlineStatus.ONLINE,
+    val discordAppName: String = "YuriMusic",
+    val discordShowTimestamps: Boolean = true,
+    val discordHideWhenPaused: Boolean = false,
+    val discordShowAlbum: Boolean = true,
+    val discordRpcConnectionState: DiscordRpcConnectionState = DiscordRpcConnectionState.Disconnected,
+    // Lyrics & Copy
+    val enableLyricsCopy: Boolean = false,
+    val lyricsCopyIncludeHeader: Boolean = true,
+    val lyricsTapLineToCopy: Boolean = true,
+    val lyricsFontScale: LyricsFontScale = LyricsFontScale.NORMAL,
+    // Offline Downloads
+    val enableOfflineDownloads: Boolean = true,
+    val wifiOnlyDownload: Boolean = false,
+    val preferOfflinePlayback: Boolean = true,
+    val saveOfflineLyrics: Boolean = true,
+    val downloadAudioQuality: AudioQuality = AudioQuality.HIGH,
+    val downloadedTrackCount: Int = 0,
+    val offlineStorageBytes: Long = 0L,
+    val showOfflineBadge: Boolean = true,
+    val showQuickDownloadInPlayer: Boolean = true,
+    // Search History (Spotify UI)
+    val enableDirectSearchHistory: Boolean = true,
+    val enableQuerySearchHistory: Boolean = true,
+    val searchHistoryLimit: Int = 20,
+    // Audio & Privacy Extras
+    val privateSession: Boolean = false,
+    val audioNormalizerEnabled: Boolean = false,
+    val audioNormalizerLevel: AudioNormalizerLevel = AudioNormalizerLevel.MEDIUM,
+    val smoothFadeEnabled: Boolean = true,
+    val autoSkipErrorEnabled: Boolean = true,
+    val showMiniPlayerProgress: Boolean = true
 )
 
 class SettingsActions(
@@ -149,7 +204,42 @@ class SettingsActions(
     val onCheckForUpdates: () -> Unit = {},
     val onOpenUpdate: () -> Unit = {},
     val onSetAutoCheckUpdates: (Boolean) -> Unit = {},
-    val onSetUpdateNotifications: (Boolean) -> Unit = {}
+    val onSetUpdateNotifications: (Boolean) -> Unit = {},
+    // Discord Rich Presence
+    val onTestDiscordToken: suspend (String) -> Result<String> = { Result.failure(IllegalStateException("Not wired")) },
+    val onEnableDiscordRpc: (String, Boolean) -> Unit = { _, _ -> },
+    val onDisableDiscordRpc: () -> Unit = {},
+    val onUpdateDiscordToken: (String) -> Unit = {},
+    val onSetDiscordOnlineStatus: (DiscordOnlineStatus) -> Unit = {},
+    val onSetDiscordAppName: (String) -> Unit = {},
+    val onSetDiscordShowTimestamps: (Boolean) -> Unit = {},
+    val onSetDiscordHideWhenPaused: (Boolean) -> Unit = {},
+    val onSetDiscordShowAlbum: (Boolean) -> Unit = {},
+    // Lyrics & Copy
+    val onSetEnableLyricsCopy: (Boolean) -> Unit = {},
+    val onSetLyricsCopyIncludeHeader: (Boolean) -> Unit = {},
+    val onSetLyricsTapLineToCopy: (Boolean) -> Unit = {},
+    val onSetLyricsFontScale: (LyricsFontScale) -> Unit = {},
+    // Offline Downloads
+    val onSetEnableOfflineDownloads: (Boolean) -> Unit = {},
+    val onSetWifiOnlyDownload: (Boolean) -> Unit = {},
+    val onSetPreferOfflinePlayback: (Boolean) -> Unit = {},
+    val onSetSaveOfflineLyrics: (Boolean) -> Unit = {},
+    val onSetDownloadAudioQuality: (AudioQuality) -> Unit = {},
+    val onClearOfflineDownloads: () -> Unit = {},
+    val onSetShowOfflineBadge: (Boolean) -> Unit = {},
+    val onSetShowQuickDownloadInPlayer: (Boolean) -> Unit = {},
+    // Search History
+    val onSetEnableDirectSearchHistory: (Boolean) -> Unit = {},
+    val onSetEnableQuerySearchHistory: (Boolean) -> Unit = {},
+    val onSetSearchHistoryLimit: (Int) -> Unit = {},
+    // Audio & Privacy Extras
+    val onSetPrivateSession: (Boolean) -> Unit = {},
+    val onSetAudioNormalizerEnabled: (Boolean) -> Unit = {},
+    val onSetAudioNormalizerLevel: (AudioNormalizerLevel) -> Unit = {},
+    val onSetSmoothFadeEnabled: (Boolean) -> Unit = {},
+    val onSetAutoSkipErrorEnabled: (Boolean) -> Unit = {},
+    val onSetShowMiniPlayerProgress: (Boolean) -> Unit = {}
 )
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalCoilApi::class)
@@ -162,6 +252,8 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
     }
     var toast by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var showDiscordVerifyDialog by remember { mutableStateOf(false) }
+    var discordAppNameInput by remember(state.discordAppName) { mutableStateOf(state.discordAppName) }
 
     // Re-check things the user may have changed in system settings when we come back
     var bgAllowed by remember { mutableStateOf(DeviceSupport.isBackgroundPlaybackAllowed(context)) }
@@ -332,6 +424,47 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
         item { Header("Playback") }
         item {
             SwitchRow(
+                "Private session",
+                "Don't record listening history and pause Discord RPC while active",
+                state.privateSession,
+                actions.onSetPrivateSession
+            )
+        }
+        item {
+            SwitchRow(
+                "Smooth fade on Play / Pause",
+                "Ramp audio volume smoothly when pausing or resuming",
+                state.smoothFadeEnabled,
+                actions.onSetSmoothFadeEnabled
+            )
+        }
+        item {
+            SwitchRow(
+                "Auto-skip unavailable songs",
+                "Automatically skip tracks that fail to load",
+                state.autoSkipErrorEnabled,
+                actions.onSetAutoSkipErrorEnabled
+            )
+        }
+        item {
+            SwitchRow(
+                "Audio Normalizer (Volume boost)",
+                "Balance quiet tracks using Android LoudnessEnhancer",
+                state.audioNormalizerEnabled,
+                actions.onSetAudioNormalizerEnabled
+            )
+        }
+        if (state.audioNormalizerEnabled) {
+            item {
+                ChipRow {
+                    AudioNormalizerLevel.entries.forEach { lvl ->
+                        BrutalistChip(lvl.label, state.audioNormalizerLevel == lvl, { actions.onSetAudioNormalizerLevel(lvl) })
+                    }
+                }
+            }
+        }
+        item {
+            SwitchRow(
                 "Auto-resume on app open",
                 "Automatically start playing your last song when reopening YuriMusic (off = paused & ready)",
                 state.autoResumeOnLaunch,
@@ -369,6 +502,276 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 state.keepScreenOn,
                 actions.onSetKeepScreenOn
             )
+        }
+
+        // ---------------- Discord Rich Presence ----------------
+        item { Header("Discord Rich Presence") }
+        item {
+            val statusSubtitle = when (val cs = state.discordRpcConnectionState) {
+                is DiscordRpcConnectionState.Connected -> "Terhubung sebagai ${cs.username} • Listening to ${state.discordAppName}"
+                is DiscordRpcConnectionState.Connecting -> "Menghubungkan ke Discord Gateway..."
+                is DiscordRpcConnectionState.Error -> "Error: ${cs.message}"
+                DiscordRpcConnectionState.Disconnected ->
+                    if (state.discordRpcEnabled) "Menunggu pemutaran / Private session aktif"
+                    else "Tampilkan status \"Listening to YuriMusic\" di profil Discord kamu"
+            }
+            SwitchRow(
+                title = "Discord Status (Listening to YuriMusic)",
+                subtitle = statusSubtitle,
+                checked = state.discordRpcEnabled,
+                onChange = { wantEnable ->
+                    if (!wantEnable) {
+                        actions.onDisableDiscordRpc()
+                        toast = "Discord RPC dinonaktifkan"
+                    } else {
+                        // Always show warning & verification popup before enabling
+                        showDiscordVerifyDialog = true
+                    }
+                }
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.VerifiedUser,
+                title = "Verifikasi & Token Discord",
+                subtitle = if (state.discordToken.isBlank()) "Belum diatur — ketuk untuk verifikasi token"
+                else "Token tersimpan • Ketuk untuk ganti atau test koneksi",
+                trailing = if (state.discordRpcConnectionState is DiscordRpcConnectionState.Connected) "Live" else null,
+                onClick = { showDiscordVerifyDialog = true }
+            )
+        }
+        if (state.discordRpcEnabled || state.discordToken.isNotBlank()) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text("Discord online status", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+            item {
+                ChipRow {
+                    DiscordOnlineStatus.entries.forEach { st ->
+                        BrutalistChip(st.label, state.discordOnlineStatus == st, { actions.onSetDiscordOnlineStatus(st) })
+                    }
+                }
+            }
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Nama aplikasi di Discord (Listening to ...)", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(p.surfaceElevated)
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            BasicTextField(
+                                value = discordAppNameInput,
+                                onValueChange = { discordAppNameInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
+                                cursorBrush = SolidColor(p.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Save",
+                            color = p.onAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.accent)
+                                .clickable {
+                                    actions.onSetDiscordAppName(discordAppNameInput)
+                                    toast = "Nama RPC: Listening to ${discordAppNameInput.trim().ifBlank { "YuriMusic" }}"
+                                }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+            item {
+                SwitchRow(
+                    "Show song progress bar",
+                    "Sync timestamps so Discord displays track duration",
+                    state.discordShowTimestamps,
+                    actions.onSetDiscordShowTimestamps
+                )
+            }
+            item {
+                SwitchRow(
+                    "Hide status when paused",
+                    "Clear Discord activity while music is paused",
+                    state.discordHideWhenPaused,
+                    actions.onSetDiscordHideWhenPaused
+                )
+            }
+            item {
+                SwitchRow(
+                    "Show album & video mode info",
+                    "Include album name and Video indicator on Discord card",
+                    state.discordShowAlbum,
+                    actions.onSetDiscordShowAlbum
+                )
+            }
+        }
+
+        // ---------------- Lyrics & Copy ----------------
+        item { Header("Lyrics & Copy") }
+        item {
+            SwitchRow(
+                "Enable Copy Lyrics",
+                "Aktifkan tombol Copy All & salin baris lirik tertentu di Player",
+                state.enableLyricsCopy,
+                actions.onSetEnableLyricsCopy
+            )
+        }
+        if (state.enableLyricsCopy) {
+            item {
+                SwitchRow(
+                    "Include song title & artist on Copy All",
+                    "Prepend \"Title — Artist\" when copying full lyrics",
+                    state.lyricsCopyIncludeHeader,
+                    actions.onSetLyricsCopyIncludeHeader
+                )
+            }
+            item {
+                SwitchRow(
+                    "Long-press lyric line to copy",
+                    "Tekan lama baris lirik manapun untuk salin lirik itu saja",
+                    state.lyricsTapLineToCopy,
+                    actions.onSetLyricsTapLineToCopy
+                )
+            }
+        }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text("Lyrics font size", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        item {
+            ChipRow {
+                LyricsFontScale.entries.forEach { scale ->
+                    BrutalistChip(scale.label, state.lyricsFontScale == scale, { actions.onSetLyricsFontScale(scale) })
+                }
+            }
+        }
+
+        // ---------------- Offline Downloads ----------------
+        item { Header("Offline Downloads") }
+        item {
+            SwitchRow(
+                "Enable Offline Downloads",
+                "Unduh lagu untuk diputar tanpa internet di Your Library → Downloads",
+                state.enableOfflineDownloads,
+                actions.onSetEnableOfflineDownloads
+            )
+        }
+        if (state.enableOfflineDownloads) {
+            item {
+                SwitchRow(
+                    "Download over Wi-Fi only",
+                    "Prevent mobile data usage when downloading songs",
+                    state.wifiOnlyDownload,
+                    actions.onSetWifiOnlyDownload
+                )
+            }
+            item {
+                SwitchRow(
+                    "Prefer offline playback",
+                    "Play downloaded local file instead of streaming when available",
+                    state.preferOfflinePlayback,
+                    actions.onSetPreferOfflinePlayback
+                )
+            }
+            item {
+                SwitchRow(
+                    "Save lyrics for offline",
+                    "Cache synced & plain lyrics alongside downloaded tracks",
+                    state.saveOfflineLyrics,
+                    actions.onSetSaveOfflineLyrics
+                )
+            }
+            item {
+                SwitchRow(
+                    "Show offline badges",
+                    "Display downloaded indicator on songs across Search & Library",
+                    state.showOfflineBadge,
+                    actions.onSetShowOfflineBadge
+                )
+            }
+            item {
+                SwitchRow(
+                    "Quick download button in Player",
+                    "Show offline download shortcut inside Full Player",
+                    state.showQuickDownloadInPlayer,
+                    actions.onSetShowQuickDownloadInPlayer
+                )
+            }
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text("Download audio quality", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            item {
+                ChipRow {
+                    AudioQuality.entries.forEach { q ->
+                        BrutalistChip(q.label, state.downloadAudioQuality == q, { actions.onSetDownloadAudioQuality(q) })
+                    }
+                }
+            }
+            item {
+                val mb = String.format("%.1f MB", state.offlineStorageBytes / (1024.0 * 1024.0))
+                NavRow(
+                    icon = Icons.Default.Download,
+                    title = "Clear offline downloads",
+                    subtitle = "${state.downloadedTrackCount} lagu tersimpan • $mb digunakan",
+                    onClick = {
+                        if (state.downloadedTrackCount == 0) {
+                            toast = "Belum ada lagu offline yang tersimpan"
+                        } else {
+                            confirm = "Hapus semua ${state.downloadedTrackCount} lagu offline?" to {
+                                actions.onClearOfflineDownloads()
+                                toast = "Semua unduhan offline dihapus"
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        // ---------------- Search & History (Spotify UI) ----------------
+        item { Header("Search & History") }
+        item {
+            SwitchRow(
+                "Spotify-style direct song history",
+                "Show tapped songs, artists & playlists with cover art in Recent searches",
+                state.enableDirectSearchHistory,
+                actions.onSetEnableDirectSearchHistory
+            )
+        }
+        item {
+            SwitchRow(
+                "Save search keywords",
+                "Remember typed search queries in Recent searches",
+                state.enableQuerySearchHistory,
+                actions.onSetEnableQuerySearchHistory
+            )
+        }
+        item {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text("Recent searches limit", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        item {
+            ChipRow {
+                listOf(10, 20, 30, 50).forEach { limit ->
+                    BrutalistChip("$limit items", state.searchHistoryLimit == limit, { actions.onSetSearchHistoryLimit(limit) })
+                }
+            }
         }
 
         // ---------------- Quality ----------------
@@ -416,6 +819,14 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 "Show a spinning record instead of the cover",
                 !state.useStaticCover
             ) { actions.onSetStaticCover(!it) }
+        }
+        item {
+            SwitchRow(
+                "Mini-player progress bar",
+                "Show track progress bar at the bottom of the mini-player",
+                state.showMiniPlayerProgress,
+                actions.onSetShowMiniPlayerProgress
+            )
         }
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -684,6 +1095,20 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
         }
     }
 
+    if (showDiscordVerifyDialog) {
+        DiscordWarningAndVerifyDialog(
+            initialToken = state.discordToken,
+            initialAccepted = state.discordRpcWarningAccepted,
+            onDismiss = { showDiscordVerifyDialog = false },
+            onTestToken = actions.onTestDiscordToken,
+            onConfirmEnable = { token, accepted ->
+                actions.onEnableDiscordRpc(token, accepted)
+                showDiscordVerifyDialog = false
+                toast = "Discord RPC aktif (Listening to ${state.discordAppName})"
+            }
+        )
+    }
+
     confirm?.let { (question, action) ->
         AlertDialog(
             onDismissRequest = { confirm = null },
@@ -795,4 +1220,192 @@ private fun openLink(context: android.content.Context, url: String) {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
+}
+
+@Composable
+private fun DiscordWarningAndVerifyDialog(
+    initialToken: String,
+    initialAccepted: Boolean,
+    onDismiss: () -> Unit,
+    onTestToken: suspend (String) -> Result<String>,
+    onConfirmEnable: (String, Boolean) -> Unit
+) {
+    val p = LocalYuriPalette.current
+    val scope = rememberCoroutineScope()
+    var tokenInput by remember { mutableStateOf(initialToken) }
+    var showToken by remember { mutableStateOf(false) }
+    var acceptedRisk by remember { mutableStateOf(initialAccepted) }
+    var isTesting by remember { mutableStateOf(false) }
+    var verifiedUser by remember { mutableStateOf<String?>(null) }
+    var verifyError by remember { mutableStateOf<String?>(null) }
+
+    val formatValid = remember(tokenInput) { DiscordRpcManager.isValidTokenFormat(tokenInput) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surfaceElevated,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = p.accent, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Peringatan & Verifikasi Discord RPC", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Fitur ini memakai Discord Gateway WebSocket dengan token akun Discord kamu untuk menampilkan status \"Listening to YuriMusic\".\n\n" +
+                        "• Mengotomasi akun user melanggar Terms of Service Discord dan memiliki risiko keamanan akun.\n" +
+                        "• Token hanya disimpan secara lokal di perangkat ini dan tidak pernah dikirim ke server pihak ketiga.\n" +
+                        "• Jangan pernah membagikan token kamu ke siapa pun.",
+                    color = p.muted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.surface)
+                        .clickable { acceptedRisk = !acceptedRisk }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = acceptedRisk,
+                        onCheckedChange = { acceptedRisk = it },
+                        colors = CheckboxDefaults.colors(checkedColor = p.accent, checkmarkColor = p.onAccent)
+                    )
+                    Text(
+                        text = "Saya mengerti risikonya dan bertanggung jawab penuh atas akun Discord saya.",
+                        color = p.ink,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = {
+                        tokenInput = it
+                        verifiedUser = null
+                        verifyError = null
+                    },
+                    label = { Text("Discord Token", fontSize = 12.sp) },
+                    placeholder = { Text("Tempel token Discord...", fontSize = 12.sp) },
+                    singleLine = true,
+                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showToken = !showToken }) {
+                            Icon(
+                                imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle token visibility",
+                                tint = p.muted
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.accent,
+                        unfocusedBorderColor = p.border,
+                        focusedTextColor = p.ink,
+                        unfocusedTextColor = p.ink,
+                        focusedLabelColor = p.accent,
+                        unfocusedLabelColor = p.muted
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when {
+                            tokenInput.isBlank() -> "Format: belum diisi"
+                            formatValid -> "Format token valid ✓"
+                            else -> "Format token tidak valid"
+                        },
+                        color = if (formatValid) p.accent else p.muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (isTesting) "Menguji..." else "Verifikasi Koneksi",
+                        color = p.onAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (formatValid && !isTesting) p.accent else p.surface)
+                            .clickable(enabled = formatValid && !isTesting) {
+                                isTesting = true
+                                verifyError = null
+                                verifiedUser = null
+                                scope.launch {
+                                    val res = onTestToken(tokenInput)
+                                    isTesting = false
+                                    res.onSuccess { user -> verifiedUser = user }
+                                        .onFailure { err -> verifyError = err.message ?: "Verifikasi gagal" }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (isTesting) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Menghubungi Discord Gateway...", color = p.muted, fontSize = 12.sp)
+                    }
+                }
+                verifiedUser?.let { user ->
+                    Text(
+                        "✓ Terverifikasi sebagai: $user",
+                        color = p.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                verifyError?.let { err ->
+                    Text(err, color = p.alertRed, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = acceptedRisk && formatValid && !isTesting,
+                onClick = {
+                    if (verifiedUser != null) {
+                        onConfirmEnable(tokenInput, true)
+                    } else {
+                        isTesting = true
+                        verifyError = null
+                        scope.launch {
+                            val res = onTestToken(tokenInput)
+                            isTesting = false
+                            res.onSuccess {
+                                onConfirmEnable(tokenInput, true)
+                            }.onFailure { err ->
+                                verifyError = err.message ?: "Verifikasi token gagal"
+                            }
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    if (verifiedUser != null) "Aktifkan RPC" else "Verifikasi & Aktifkan",
+                    color = if (acceptedRisk && formatValid) p.accent else p.muted,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = p.muted)
+            }
+        }
+    )
 }

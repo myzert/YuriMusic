@@ -48,6 +48,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
@@ -108,7 +111,11 @@ fun SongOptionsSheet(
     onShare: () -> Unit,
     onPlayAsVideo: (() -> Unit)? = null,
     onCopyLink: (() -> Unit)? = null,
-    onStartRadio: (() -> Unit)? = null
+    onStartRadio: (() -> Unit)? = null,
+    isDownloaded: Boolean = false,
+    downloadProgress: Float? = null,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null
 ) {
     val p = LocalYuriPalette.current
     var page by remember { mutableStateOf(SheetPage.MAIN) }
@@ -179,6 +186,20 @@ fun SongOptionsSheet(
                     SheetRow(Icons.Default.Person, "Go to artist") { onDismiss(); onGoToArtist() }
                     if (onCopyLink != null) {
                         SheetRowRes(R.drawable.ic_sp_copy, "Copy link") { onDismiss(); onCopyLink() }
+                    }
+                    if (isDownloaded && onRemoveDownload != null) {
+                        SheetRow(Icons.Default.DeleteOutline, "Remove offline download", tint = p.accent) {
+                            onDismiss(); onRemoveDownload()
+                        }
+                    } else if (downloadProgress != null) {
+                        val pct = if (downloadProgress >= 0f) "${(downloadProgress * 100).toInt()}%" else "..."
+                        SheetRow(Icons.Default.Download, "Downloading offline ($pct)", tint = p.accent) {
+                            onDismiss()
+                        }
+                    } else if (onDownload != null) {
+                        SheetRow(Icons.Default.Download, "Download for offline") {
+                            onDismiss(); onDownload()
+                        }
                     }
                     SheetRowRes(R.drawable.ic_sp_share, "Share") { onDismiss(); onShare() }
                 }

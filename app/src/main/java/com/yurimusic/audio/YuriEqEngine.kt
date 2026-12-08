@@ -29,6 +29,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -101,6 +102,9 @@ object YuriEqEngine {
     private var dp: DynamicsProcessing? = null
     private var dpBandCount = 0
     private var fallback: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var normalizerEnabled = false
+    private var normalizerGainMb = 600
     private var sampleRate = 48000
 
     private val worker = HandlerThread("YuriEqWorker").apply { start() }
@@ -119,6 +123,9 @@ object YuriEqEngine {
             preampDb = prefs.getFloat("preamp", 0f),
             presetName = prefs.getString("preset", null) ?: "Flat"
         )
+        val store = com.yurimusic.data.local.LocalLibraryStore(context)
+        normalizerEnabled = store.getFlag("audio_normalizer", false)
+        normalizerGainMb = store.getAudioNormalizerLevel().gainMb
         sampleRate = (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
             ?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
             ?.takeIf { it in 8000..384000 } ?: 48000
@@ -133,6 +140,7 @@ object YuriEqEngine {
             releaseEffects()
             sessionId = audioSessionId
             if (!createDynamicsProcessing()) createFallback()
+            createOrUpdateNormalizer()
             writeNow()
         }
     }
@@ -227,13 +235,34 @@ object YuriEqEngine {
         updateLabel(if (fallback != null) "Basic equalizer" else "Not available")
     }
 
+    fun setNormalizer(enabled: Boolean, gainMb: Int) {
+        normalizerEnabled = enabled
+        normalizerGainMb = gainMb.coerceIn(0, 1500)
+        workerHandler.post { createOrUpdateNormalizer() }
+    }
+
+    private fun createOrUpdateNormalizer() {
+        if (sessionId <= 0) return
+        if (loudnessEnhancer == null && normalizerEnabled) {
+            loudnessEnhancer = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+        }
+        loudnessEnhancer?.let { le ->
+            runCatching {
+                le.setTargetGain(normalizerGainMb)
+                le.enabled = normalizerEnabled
+            }
+        }
+    }
+
     private fun releaseEffects() {
         pendingWrite?.let { workerHandler.removeCallbacks(it) }
         pendingWrite = null
         runCatching { dp?.enabled = false; dp?.release() }
         runCatching { fallback?.enabled = false; fallback?.release() }
+        runCatching { loudnessEnhancer?.enabled = false; loudnessEnhancer?.release() }
         dp = null
         fallback = null
+        loudnessEnhancer = null
         dpBandCount = 0
     }
 

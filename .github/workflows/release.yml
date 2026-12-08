@@ -66,14 +66,14 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release & Debug APKs
+      - name: Build Release APK
         run: |
           TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
           VERSION="${TAG#v}"
           # versionCode must always grow so Android accepts the update; 100+run number stays above local builds
           CODE=$((100 + ${{ github.run_number }}))
-          echo "Building version $VERSION (code $CODE)"
-          ./gradlew assembleRelease assembleDebug --no-daemon -PappVersionName="$VERSION" -PappVersionCode="$CODE"
+          echo "Building release version $VERSION (code $CODE)"
+          ./gradlew assembleRelease --no-daemon -PappVersionName="$VERSION" -PappVersionCode="$CODE"
 
       - name: Prepare release assets
         id: assets
@@ -83,18 +83,16 @@ jobs:
           mkdir -p release_assets
 
           RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
 
-          if [ -n "$RELEASE_APK" ]; then
-            if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
-              cp "$RELEASE_APK" "release_assets/YuriMusic-${TAG}-release.apk"
-            else
-              cp "$RELEASE_APK" "release_assets/YuriMusic-${TAG}-release-unsigned.apk"
-            fi
+          if [ -z "$RELEASE_APK" ]; then
+            echo "Release APK not found!"
+            exit 1
           fi
 
-          if [ -n "$DEBUG_APK" ]; then
-            cp "$DEBUG_APK" "release_assets/YuriMusic-${TAG}-debug.apk"
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            cp "$RELEASE_APK" "release_assets/YuriMusic-${TAG}-release.apk"
+          else
+            cp "$RELEASE_APK" "release_assets/YuriMusic-${TAG}-release-unsigned.apk"
           fi
 
           ls -lh release_assets/

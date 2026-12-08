@@ -15,7 +15,7 @@ Manga black & white with a lime accent, inspired by *The Guy She Was Interested 
 [![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029)-A6FA04.svg)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.22-7F52FF.svg)](https://kotlinlang.org)
 
-[Download](https://github.com/myzert/YuriMusic/releases/latest) · [Features](#features) · [Build from source](#building-from-source) · [Contributing](#contributing)
+[Download](https://github.com/myzert/YuriMusic/releases/latest) · [Features](#features) · [Changelog](./CHANGELOG.md) · [Warnings](./WARNINGS.md) · [Build from source](#building-from-source) · [Contributing](#contributing)
 
 </div>
 
@@ -29,21 +29,26 @@ YuriMusic streams music and music videos from YouTube Music without ads, with a 
 
 ### Discover
 - **Home feed**: time-of-day greeting, mood chips, Quick picks, shelves from YouTube Music and a **Daily Mix** card you can dismiss for the day.
-- **Search**: one-word or full queries with live suggestions, a **Top result** card, and filters for Songs, Videos, Artists, Albums and Playlists. Browse-all genre tiles and recent searches.
+- **Search & Spotify-style history**: one-word or full queries with live suggestions, a **Top result** card, filters for Songs, Music Videos, YT Videos, Artists, Albums and Playlists, browse-all genre tiles, and **direct song/artist/playlist search history** with cover art and one-tap playback.
 - **Artist pages**: full-bleed header, Follow, Popular songs (expandable), music videos, discography and about.
 
 ### Listen
-- **Full player**: cover-colour background, seek bar, shuffle / repeat, heart, device output picker and a song ↔ music-video switch.
-- **Endless playback**: with Autoplay on, the queue keeps refilling with related songs, unavailable songs are skipped automatically and expired streams resume where they stopped.
-- **Synced lyrics**: Spotify-style lyrics card with tap-to-seek and auto-scroll, a karaoke mode, plus Romaji and translation into ten languages.
-- **Parametric equaliser** powered by [Equalizer314](https://github.com/bearinmindcat/Equalizer314): drag bands on a live response curve (bell / low shelf / high shelf, frequency, gain, Q), preamp and presets, rendered through Android's 128-band DynamicsProcessing on YuriMusic's own audio only.
+- **Full player**: cover-colour background, seek bar, shuffle / repeat, heart, device output picker, quick offline download shortcut, and a song ↔ music-video switch.
+- **Endless playback**: with Autoplay on, the queue keeps refilling with related songs, unavailable songs can be skipped automatically, and expired streams resume where they stopped.
+- **Synced lyrics & Copy Lyrics**: Spotify-style lyrics card with tap-to-seek and auto-scroll, karaoke mode, Romaji and translation into ten languages, adjustable font size, and opt-in **Copy Lyrics** (Copy All or copy a single lyric line).
+- **Parametric equaliser & Audio Normalizer** powered by [Equalizer314](https://github.com/bearinmindcat/Equalizer314): drag bands on a live response curve (bell / low shelf / high shelf, frequency, gain, Q), preamp and presets rendered through Android's 128-band DynamicsProcessing, plus an optional `LoudnessEnhancer` **Audio Normalizer** (`+3 dB`, `+6 dB`, `+9 dB`) and **Smooth Fade Play/Pause**.
 - **Audio tools**: Nightcore / Slowed + Reverb, A-B loop, sleep timer, skip silence, audio and video quality settings.
 - **Phone audio effects**: opens an audio-effect session so system effects such as **vivo DeepField** and Dolby Atmos can apply.
 
-### Library
-- **Your Library**: Liked Songs, Recently played and your playlists in one place, with filters.
-- **Playlists**: create, rename, set a cover, search inside, shuffle and delete with confirmation.
+### Offline & Library
+- **Offline Downloads**: download tracks to app-private storage (with optional Wi-Fi-only mode, quality selector, offline lyrics caching, offline badges, and storage management) and listen without an internet connection from **Your Library → Downloads**.
+- **Your Library**: Liked Songs, Downloads, Recently played, followed artists, and your playlists in one place, with sorting, grid/list toggle, and search filters.
+- **Playlists**: create, rename, set a cover, Smart Mix generator, Enhance recommendations, pin, duplicate, search inside, shuffle and delete with confirmation.
 - **Import**: bring playlists from YouTube, YouTube Music, Spotify and Deezer links; share-sheet and deep-link support.
+
+### Discord Rich Presence & Privacy
+- **Discord Status (`Listening to YuriMusic`)**: optional Gateway v10 Rich Presence integration showing the active song, artist, album/video mode, progress bar, song cover art, YuriMusic app icon, and **`Listen on YuriMusic`** / **`Get YuriMusic`** buttons. Automatically clears when paused by default and requires a warning acknowledgment + live token verification before enabling.
+- **Private Session**: pauses listening history recording and temporarily disconnects Discord Rich Presence while active.
 
 ### Personalise
 - Dark mode and a light "manga paper" mode, preset or custom (`#RRGGBB`) accent colours, alternate launcher icons, optional vinyl cover.
@@ -70,16 +75,19 @@ YuriMusic streams music and music videos from YouTube Music without ads, with a 
 ```text
 app/src/main/java/com/yurimusic/
 ├── MainActivity.kt          # Navigation, mini player, splash
+├── audio/                   # Parametric EQ (Equalizer314) & LoudnessEnhancer normalizer
 ├── data/
 │   ├── api/                 # InnerTube client, stream resolver, lyrics & playlist importer
-│   ├── local/               # LocalLibraryStore (SharedPreferences)
+│   ├── local/               # LocalLibraryStore & OfflineDownloadManager
 │   └── model/               # Data models
+├── discord/                 # DiscordRpcManager (Gateway v10 Rich Presence & external assets)
 ├── player/                  # YuriMediaService: background playback, notification, audio effects
 ├── ui/
 │   ├── components/          # Shared Compose components, artwork colour extraction
 │   ├── screens/             # Home, Search, Library, Artist, Player, Settings, Onboarding, Splash
 │   ├── theme/               # Colours, typography, palettes
 │   └── viewmodel/           # MainViewModel
+├── update/                  # GitHub Releases in-app updater
 ├── util/                    # Device helpers (output switcher, battery, equaliser)
 └── widget/                  # Home-screen widget
 ```
@@ -107,7 +115,7 @@ Signing details are read from `release.properties` and a keystore, both of which
 | Workflow | Trigger | Result |
 | :--- | :--- | :--- |
 | [`ci.yml`](.github/workflows/ci.yml) | Push or pull request to `main` | Builds a debug APK |
-| [`release.yml`](.github/workflows/release.yml) | A `v*` tag, or run manually | Builds the release APK and publishes a GitHub Release |
+| [`release.yml`](.github/workflows/release.yml) | A `v*` tag, or run manually | Builds only the release APK and publishes a GitHub Release |
 
 To sign APKs in GitHub Actions, add these repository secrets under **Settings → Secrets and variables → Actions**: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Without them the workflow builds an unsigned release APK.
 
@@ -129,9 +137,15 @@ Issues and pull requests are welcome.
 3. Make sure `./gradlew assembleDebug` passes.
 4. Open a pull request describing what changed and why, with screenshots for UI changes.
 
-## Disclaimer
+## Warnings & Disclaimer
 
-YuriMusic is an independent project. It is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify or Deezer. All trademarks belong to their owners. Use it in line with the terms of the services you access, and support artists by using official platforms.
+> **Important:** Please read [WARNINGS.md](./WARNINGS.md) before enabling **Discord Rich Presence** or using high-gain **Audio Normalizer** levels.
+> - Discord Gateway user-token presence violates Discord's Terms of Service and is used strictly at your own risk; never share your token.
+> - Every new feature in YuriMusic (Discord RPC, Copy Lyrics, Offline Downloads, Spotify-style Direct Search History, Audio Normalizer, Smooth Fade, Private Session) can be toggled and configured individually in **Settings**.
+
+YuriMusic is an independent project. It is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify, Deezer or Discord. All trademarks belong to their owners. Use it in line with the terms of the services you access, and support artists by using official platforms.
+
+See [CHANGELOG.md](./CHANGELOG.md) for the full update log.
 
 ## License
 

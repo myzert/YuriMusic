@@ -146,7 +146,7 @@ data class SettingsState(
     val discordAppName: String = "YuriMusic",
     val discordApplicationId: String = "",
     val discordShowTimestamps: Boolean = true,
-    val discordHideWhenPaused: Boolean = false,
+    val discordHideWhenPaused: Boolean = true,
     val discordShowAlbum: Boolean = true,
     val discordShowCoverAndIcon: Boolean = true,
     val discordShowGetYuriButton: Boolean = true,
@@ -611,7 +611,7 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             item {
                 SwitchRow(
                     "Hide status when paused",
-                    "Clear Discord activity while music is paused",
+                    "Clear Discord activity immediately while music is paused",
                     state.discordHideWhenPaused,
                     actions.onSetDiscordHideWhenPaused
                 )

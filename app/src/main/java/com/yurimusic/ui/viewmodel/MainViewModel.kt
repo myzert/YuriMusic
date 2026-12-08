@@ -101,7 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _discordShowTimestamps = MutableStateFlow(store.getFlag("discord_show_timestamps", true))
     val discordShowTimestamps: StateFlow<Boolean> = _discordShowTimestamps.asStateFlow()
 
-    private val _discordHideWhenPaused = MutableStateFlow(store.getFlag("discord_hide_when_paused", false))
+    private val _discordHideWhenPaused = MutableStateFlow(store.getFlag("discord_hide_when_paused_v2", true))
     val discordHideWhenPaused: StateFlow<Boolean> = _discordHideWhenPaused.asStateFlow()
 
     private val _discordShowAlbum = MutableStateFlow(store.getFlag("discord_show_album", true))
@@ -420,7 +420,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDiscordHideWhenPaused(v: Boolean) {
         _discordHideWhenPaused.value = v
-        store.setFlag("discord_hide_when_paused", v)
+        store.setFlag("discord_hide_when_paused_v2", v)
         pushDiscordConfig()
     }
 

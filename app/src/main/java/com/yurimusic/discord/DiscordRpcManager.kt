@@ -59,7 +59,7 @@ data class DiscordRpcConfig(
     val appName: String = "YuriMusic",
     val applicationId: String = "",
     val showTimestamps: Boolean = true,
-    val hideWhenPaused: Boolean = false,
+    val hideWhenPaused: Boolean = true,
     val showAlbumAndMode: Boolean = true,
     val showCoverAndIcon: Boolean = true,
     val showGetYuriButton: Boolean = true

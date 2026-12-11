@@ -32,11 +32,13 @@ import com.yurimusic.data.model.VideoSubtitleTrack
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,6 +48,7 @@ import org.json.JSONObject
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object YouTubeMusicClient {
@@ -60,10 +63,85 @@ object YouTubeMusicClient {
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .retryOnConnectionFailure(true)
         .build()
+
+    private data class CachedStream(
+        val result: StreamResult,
+        val cachedAtMs: Long
+    )
+
+    private const val STREAM_CACHE_TTL_MS = 2L * 60L * 60L * 1000L
+    private const val STREAM_CACHE_MAX_ENTRIES = 120
+    private val streamCache = ConcurrentHashMap<String, CachedStream>()
+    private val inFlightStreams = ConcurrentHashMap<String, CompletableDeferred<StreamResult?>>()
+
+    private fun streamCacheKey(
+        videoId: String,
+        audioQuality: AudioQuality,
+        videoQuality: VideoQuality,
+        preferSubtitles: Boolean
+    ): String = "$videoId|${audioQuality.name}|${videoQuality.name}|$preferSubtitles"
+
+    private fun getCachedStream(
+        videoId: String,
+        audioQuality: AudioQuality,
+        videoQuality: VideoQuality,
+        preferSubtitles: Boolean
+    ): StreamResult? {
+        val now = System.currentTimeMillis()
+        val exactKey = streamCacheKey(videoId, audioQuality, videoQuality, preferSubtitles)
+        val candidate = streamCache[exactKey]
+            ?: if (!preferSubtitles) {
+                streamCache[streamCacheKey(videoId, audioQuality, videoQuality, true)]
+            } else {
+                null
+            }
+        if (candidate != null) {
+            if (now - candidate.cachedAtMs <= STREAM_CACHE_TTL_MS) {
+                return candidate.result
+            }
+            streamCache.remove(exactKey)
+        }
+        return null
+    }
+
+    private fun putCachedStream(key: String, result: StreamResult) {
+        if (streamCache.size >= STREAM_CACHE_MAX_ENTRIES) {
+            val oldestKey = streamCache.entries.minByOrNull { it.value.cachedAtMs }?.key
+            if (oldestKey != null) streamCache.remove(oldestKey)
+        }
+        streamCache[key] = CachedStream(result, System.currentTimeMillis())
+    }
+
+    fun invalidateStreamCache(videoId: String) {
+        val prefix = "$videoId|"
+        streamCache.keys.filter { it.startsWith(prefix) }.forEach { streamCache.remove(it) }
+    }
+
+    suspend fun prefetchStream(
+        videoId: String,
+        audioQuality: AudioQuality = AudioQuality.HIGH,
+        videoQuality: VideoQuality = VideoQuality.P720
+    ) {
+        if (videoId.isBlank() ||
+            videoId.startsWith("http://", ignoreCase = true) ||
+            videoId.startsWith("https://", ignoreCase = true)
+        ) return
+        if (getCachedStream(videoId, audioQuality, videoQuality, preferSubtitles = false) != null) return
+        runCatching {
+            resolveStreams(
+                videoId = videoId,
+                audioQuality = audioQuality,
+                videoQuality = videoQuality,
+                preferSubtitles = false
+            )
+        }
+    }
 
     @Volatile
     private var newPipeInitialized = false
@@ -1043,6 +1121,43 @@ object YouTubeMusicClient {
                 hasVideo = true
             )
         }
+        getCachedStream(videoId, audioQuality, videoQuality, preferSubtitles)?.let {
+            return@withContext it
+        }
+
+        val key = streamCacheKey(videoId, audioQuality, videoQuality, preferSubtitles)
+        val existingDeferred = inFlightStreams[key]
+        if (existingDeferred != null) {
+            return@withContext existingDeferred.await()
+        }
+
+        val deferred = CompletableDeferred<StreamResult?>()
+        val raced = inFlightStreams.putIfAbsent(key, deferred)
+        if (raced != null) {
+            return@withContext raced.await()
+        }
+
+        try {
+            val resolved = resolveStreamsUncached(videoId, audioQuality, videoQuality, preferSubtitles)
+            if (resolved != null) {
+                putCachedStream(key, resolved)
+            }
+            deferred.complete(resolved)
+            resolved
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            null
+        } finally {
+            inFlightStreams.remove(key, deferred)
+        }
+    }
+
+    private fun resolveStreamsUncached(
+        videoId: String,
+        audioQuality: AudioQuality,
+        videoQuality: VideoQuality,
+        preferSubtitles: Boolean
+    ): StreamResult? {
         ensureInit()
         try {
             val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
@@ -1070,9 +1185,13 @@ object YouTubeMusicClient {
             val thumb = extractor.thumbnails.maxByOrNull { it.width }?.url
                 ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
-            val rawSubs = runCatching { extractor.getSubtitles(MediaFormat.VTT) }
-                .getOrNull()?.takeIf { it.isNotEmpty() }
-                ?: runCatching { extractor.subtitlesDefault }.getOrNull().orEmpty()
+            val rawSubs = if (preferSubtitles) {
+                runCatching { extractor.getSubtitles(MediaFormat.VTT) }
+                    .getOrNull()?.takeIf { it.isNotEmpty() }
+                    ?: runCatching { extractor.subtitlesDefault }.getOrNull().orEmpty()
+            } else {
+                runCatching { extractor.subtitlesDefault }.getOrNull().orEmpty()
+            }
             var subtitles = rawSubs.mapNotNull { sub ->
                 val subUrl = sub.content?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val lang = sub.languageTag.orEmpty().ifBlank { "und" }
@@ -1099,7 +1218,7 @@ object YouTubeMusicClient {
             }
 
             if (bestAudio != null || bestMuxedVideo != null || bestVideoOnly != null) {
-                return@withContext StreamResult(
+                return StreamResult(
                     audioUrl = bestAudio ?: bestMuxedVideo,
                     videoUrl = bestMuxedVideo ?: bestVideoOnly,
                     hasVideo = bestMuxedVideo != null || bestVideoOnly != null,
@@ -1115,7 +1234,7 @@ object YouTubeMusicClient {
             // Fall through to InnerTube ANDROID_VR fallback
         }
 
-        resolveViaAndroidVr(videoId, videoQuality)
+        return resolveViaAndroidVr(videoId, audioQuality, videoQuality)
     }
 
     private fun fetchAndroidVrPlayerJson(videoId: String): JSONObject? {
@@ -1191,7 +1310,11 @@ object YouTubeMusicClient {
         }
     }
 
-    private fun resolveViaAndroidVr(videoId: String, videoQuality: VideoQuality = VideoQuality.P720): StreamResult? {
+    private fun resolveViaAndroidVr(
+        videoId: String,
+        audioQuality: AudioQuality = AudioQuality.HIGH,
+        videoQuality: VideoQuality = VideoQuality.P720
+    ): StreamResult? {
         return try {
             val json = fetchAndroidVrPlayerJson(videoId) ?: return null
             val streamingData = json.optJSONObject("streamingData") ?: return null
@@ -1201,9 +1324,12 @@ object YouTubeMusicClient {
             var muxedUrl: String? = null
             var muxedHeight = 0
             var audioUrl: String? = null
-            var bestBitrate = 0
+            var bestAudioBitrate = -1
+            var fallbackAudioUrl: String? = null
+            var fallbackAudioBitrate = -1
             var videoOnlyUrl: String? = null
             var bestVideoOnlyHeight = 0
+            val maxAudioBps = audioQuality.maxBitrateKbps * 1000
 
             for (i in 0 until formats.length()) {
                 val f = formats.optJSONObject(i) ?: continue
@@ -1220,21 +1346,28 @@ object YouTubeMusicClient {
                 val f = adaptive.optJSONObject(i) ?: continue
                 val mime = f.optString("mimeType", "")
                 val url = f.optString("url", "")
-                val bitrate = f.optInt("bitrate", 0)
+                val bitrate = f.optInt("averageBitrate", f.optInt("bitrate", 0))
                 val h = f.optInt("height", 0)
-                if (mime.startsWith("audio/") && url.isNotBlank() && bitrate >= bestBitrate) {
-                    bestBitrate = bitrate
-                    audioUrl = url
+                if (mime.startsWith("audio/") && url.isNotBlank()) {
+                    if (bitrate <= maxAudioBps && bitrate >= bestAudioBitrate) {
+                        bestAudioBitrate = bitrate
+                        audioUrl = url
+                    }
+                    if (bitrate >= fallbackAudioBitrate) {
+                        fallbackAudioBitrate = bitrate
+                        fallbackAudioUrl = url
+                    }
                 } else if (mime.startsWith("video/") && url.isNotBlank() && h in 1..videoQuality.maxHeight && h >= bestVideoOnlyHeight) {
                     bestVideoOnlyHeight = h
                     videoOnlyUrl = url
                 }
             }
+            val selectedAudioUrl = audioUrl ?: fallbackAudioUrl
             val videoDetails = json.optJSONObject("videoDetails")
             val subtitles = parseCaptionTracks(json)
 
             StreamResult(
-                audioUrl = audioUrl ?: muxedUrl,
+                audioUrl = selectedAudioUrl ?: muxedUrl,
                 videoUrl = muxedUrl ?: videoOnlyUrl,
                 hasVideo = muxedUrl != null || videoOnlyUrl != null,
                 videoOnlyUrl = videoOnlyUrl,

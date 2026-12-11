@@ -32,6 +32,12 @@ All notable changes to **YuriMusic** are documented in this file.
 - **Discord RPC Pause Behavior**: Discord status now automatically clears (`hideWhenPaused = true` by default) whenever playback is paused instead of remaining stuck with a `(Paused)` label.
 - **Release CI Workflow (`.github/workflows/release.yml`)**: Removed debug APK compilation and upload from GitHub Releases so release builds publish only the release APK.
 
+### Fixed
+- **Playback Start Delay & Stream Caching**:
+  - Added in-memory stream URL caching (2-hour TTL, 120 entries) with in-flight request deduplication and background prefetching for the next 2 upcoming tracks in the queue (`YouTubeMusicClient`, `MainViewModel`).
+  - Reduced ExoPlayer initial playback buffer (`bufferForPlaybackMs` from `2500ms` to `500ms`, `bufferForPlaybackAfterRebufferMs` to `1500ms`), switched to pooled `OkHttpDataSource.Factory` + 256 MB `SimpleCache` (`exo_media_cache`), and enabled `C.WAKE_MODE_NETWORK` (`YuriMediaService`).
+  - Fixed duplicate `User-Agent` header handling and added OkHttp connection pooling in `NewPipeDownloader`, skipped extra subtitle fetching during audio-only playback, and respected `AudioQuality` in the `ANDROID_VR` fallback.
+
 ---
 
 ## Previous Updates

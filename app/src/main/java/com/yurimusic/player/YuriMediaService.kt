@@ -21,6 +21,7 @@
 package com.yurimusic.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -29,9 +30,21 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -77,6 +90,41 @@ class YuriMediaService : MediaSessionService() {
         @Volatile
         private var instance: YuriMediaService? = null
 
+        @Volatile
+        private var mediaCache: SimpleCache? = null
+
+        private val streamHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        @OptIn(UnstableApi::class)
+        private fun getOrCreateMediaCache(context: Context): SimpleCache {
+            mediaCache?.let { return it }
+            return synchronized(this) {
+                mediaCache ?: SimpleCache(
+                    File(context.applicationContext.cacheDir, "exo_media_cache"),
+                    LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L),
+                    StandaloneDatabaseProvider(context.applicationContext)
+                ).also { mediaCache = it }
+            }
+        }
+
+        @OptIn(UnstableApi::class)
+        private fun buildDataSourceFactory(context: Context): DataSource.Factory {
+            val okHttpFactory = OkHttpDataSource.Factory(streamHttpClient)
+            val upstreamFactory = DefaultDataSource.Factory(context.applicationContext, okHttpFactory)
+            return CacheDataSource.Factory()
+                .setCache(getOrCreateMediaCache(context))
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }
+
         /** Turn phone sound effects (vivo DeepField, Dolby, Dirac…) on/off for our audio. */
         fun setPhoneEffectsEnabled(enabled: Boolean) {
             val service = instance ?: return
@@ -121,7 +169,7 @@ class YuriMediaService : MediaSessionService() {
         ): Boolean {
             val service = instance ?: return false
             val player = sharedPlayer ?: return false
-            val factory = DefaultMediaSourceFactory(service)
+            val factory = DefaultMediaSourceFactory(buildDataSourceFactory(service))
             val videoSource = factory.createMediaSource(videoMediaItem)
             val audioItem = androidx.media3.common.MediaItem.fromUri(audioUrl)
             val audioSource = factory.createMediaSource(audioItem)
@@ -218,9 +266,24 @@ class YuriMediaService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,
+                50_000,
+                500,
+                1_500
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(buildDataSourceFactory(this))
+
         val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         sharedPlayer = exoPlayer

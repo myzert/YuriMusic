@@ -67,6 +67,7 @@ import com.yurimusic.discord.DiscordRpcConnectionState
 import com.yurimusic.discord.DiscordRpcManager
 import com.yurimusic.player.YuriMediaService
 import com.yurimusic.widget.YuriMusicWidgetProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -797,6 +798,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var currentStreamResult: StreamResult? = null
     private var isUsingMergedVideo = false
     private var playJob: Job? = null
+    private var prefetchJob: Job? = null
     private var subtitleJob: Job? = null
     private var videoSearchJob: Job? = null
     private var pendingAutoResumePositionMs: Long? = null
@@ -1974,6 +1976,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _queue.value = merged
                             _currentIndex.value = 0
                             persistPlaybackSnapshot()
+                            prefetchNextInQueue(track.id)
                         }
                         if (cachedLyrics == null && upNext != null && !track.isGeneralVideo) {
                             _isLyricsLoading.value = true
@@ -2009,6 +2012,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _queue.value = merged
                         _currentIndex.value = 0
                         persistPlaybackSnapshot()
+                        prefetchNextInQueue(track.id)
                     }
                     _isLyricsLoading.value = true
                     val (lrcLines, plainText) = PlaylistImporterAndLyrics.getSyncedLyrics(
@@ -2061,6 +2065,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoSelectSubtitleIfNeeded(resolvedTrack, streams.subtitles)
 
             playResolvedStream(streams, resolvedTrack, startPositionMs = resumePositionMs)
+            prefetchNextInQueue(resolvedTrack.id)
+        }
+    }
+
+    private fun prefetchNextInQueue(currentTrackId: String) {
+        val q = _queue.value
+        val curIdx = _currentIndex.value
+        if (q.isEmpty() || curIdx !in q.indices) return
+        val upcoming = q.drop(curIdx + 1)
+            .filter { it.id != currentTrackId && offlineManager.getOfflineFile(it.id) == null }
+            .take(2)
+        if (upcoming.isEmpty()) return
+
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            for (nextTrack in upcoming) {
+                if (_currentTrack.value?.id != currentTrackId) break
+                YouTubeMusicClient.prefetchStream(
+                    videoId = nextTrack.id,
+                    audioQuality = _audioQuality.value,
+                    videoQuality = _videoQuality.value
+                )
+            }
         }
     }
 
@@ -2485,6 +2512,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (errorRetryTrackId != track.id) {
             // First error for this song: fresh stream link, continue from the same position
             errorRetryTrackId = track.id
+            YouTubeMusicClient.invalidateStreamCache(track.id)
             viewModelScope.launch {
                 val streams = runCatching {
                     YouTubeMusicClient.resolveStreams(track.id, _audioQuality.value, _videoQuality.value)

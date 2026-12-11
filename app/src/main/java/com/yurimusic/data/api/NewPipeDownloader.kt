@@ -20,6 +20,7 @@
 
 package com.yurimusic.data.api
 
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,9 +38,11 @@ class NewPipeDownloader(private val client: OkHttpClient = defaultClient()) : Do
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -50,9 +53,11 @@ class NewPipeDownloader(private val client: OkHttpClient = defaultClient()) : Do
         val headers = request.headers()
         val dataToSend = request.dataToSend()
 
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
+        val requestBuilder = Request.Builder().url(url)
+        val hasCustomUserAgent = headers.keys.any { it.equals("User-Agent", ignoreCase = true) }
+        if (!hasCustomUserAgent) {
+            requestBuilder.header("User-Agent", USER_AGENT)
+        }
 
         headers.forEach { (key, values) ->
             values.forEach { value ->

@@ -97,11 +97,11 @@ data class HomeShelf(
 
 enum class SearchFilter(val label: String, val params: String?) {
     ALL("All", null),
+    PLAYLISTS("Playlists", "EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D"),
     SONGS("Songs", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"),
     VIDEOS("Music Videos", "EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D"),
     YT_VIDEOS("YT Videos", null),
     ARTISTS("Artists", "EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D"),
-    PLAYLISTS("Playlists", "EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D"),
     ALBUMS("Albums", "EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D")
 }
 

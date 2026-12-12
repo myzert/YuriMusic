@@ -54,6 +54,12 @@ android {
         // so the in-app updater can compare versions. Local builds stay 1 / "1.0".
         versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("appVersionName") as String?) ?: "1.0"
+        val shareBaseUrl = (project.findProperty("shareBaseUrl") as String?)
+            ?.trim()
+            ?.trimEnd('/')
+            ?.takeIf { it.startsWith("https://") }
+            ?: "https://music.yuri.biz.id/share"
+        buildConfigField("String", "SHARE_BASE_URL", "\"$shareBaseUrl\"")
         
         vectorDrawables { 
             useSupportLibrary = true
@@ -82,6 +88,7 @@ android {
     buildFeatures {
         viewBinding = true
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.10"

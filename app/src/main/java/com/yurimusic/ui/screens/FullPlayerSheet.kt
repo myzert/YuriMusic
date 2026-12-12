@@ -182,6 +182,7 @@ import com.yurimusic.ui.components.GreenYuriMangaBackground
 import com.yurimusic.ui.components.SpinningVinyl3D
 import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.ui.theme.YuriColors
+import com.yurimusic.util.ShareLinks
 
 private enum class PlayerPanelTab(val label: String) {
     NONE("Player"),
@@ -299,11 +300,7 @@ fun FullPlayerSheet(
     }
 
     fun shareCurrentTrack() {
-        val shareUrl = when {
-            track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
-            track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
-            else -> "https://music.youtube.com/watch?v=${track.id}"
-        }
+        val shareUrl = ShareLinks.track(track.id)
         val text = "🎵 *${track.title}* — ${track.artist}\nListen on YuriMusic:\n$shareUrl"
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

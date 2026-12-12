@@ -131,6 +131,7 @@ import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.ui.theme.YuriColors
 import com.yurimusic.ui.theme.YuriMusicTheme
 import com.yurimusic.ui.viewmodel.MainViewModel
+import com.yurimusic.util.ShareLinks
 
 private enum class MainTab(val label: String, val railLabel: String = label) {
     HOME("Home"),
@@ -1231,11 +1232,7 @@ private fun YuriMusicRoot(
                 android.widget.Toast.makeText(context, "Starting song radio", android.widget.Toast.LENGTH_SHORT).show()
             },
             onCopyLink = {
-                val shareUrl = when {
-                    track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
-                    track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
-                    else -> "https://music.youtube.com/watch?v=${track.id}"
-                }
+                val shareUrl = ShareLinks.track(track.id)
                 clipboard.setText(AnnotatedString(shareUrl))
                 android.widget.Toast.makeText(context, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
             },
@@ -1255,11 +1252,7 @@ private fun YuriMusicRoot(
                 }
             } else null,
             onShare = {
-                val shareUrl = when {
-                    track.id.startsWith("http://", true) || track.id.startsWith("https://", true) -> track.id
-                    track.isGeneralVideo || track.isVideo -> "https://www.youtube.com/watch?v=${track.id}"
-                    else -> "https://music.youtube.com/watch?v=${track.id}"
-                }
+                val shareUrl = ShareLinks.track(track.id)
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$shareUrl")

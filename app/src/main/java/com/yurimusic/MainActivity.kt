@@ -1255,9 +1255,9 @@ private fun YuriMusicRoot(
                 val shareUrl = ShareLinks.track(track.id)
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$shareUrl")
+                    putExtra(Intent.EXTRA_TEXT, shareUrl)
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "Share ${track.title}"))
+                context.startActivity(Intent.createChooser(sendIntent, "Share link"))
             }
         )
     }

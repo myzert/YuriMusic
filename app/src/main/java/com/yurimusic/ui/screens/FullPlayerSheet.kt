@@ -301,12 +301,11 @@ fun FullPlayerSheet(
 
     fun shareCurrentTrack() {
         val shareUrl = ShareLinks.track(track.id)
-        val text = "🎵 *${track.title}* — ${track.artist}\nListen on YuriMusic:\n$shareUrl"
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TEXT, shareUrl)
         }
-        context.startActivity(Intent.createChooser(sendIntent, "Share ${track.title}"))
+        context.startActivity(Intent.createChooser(sendIntent, "Share link"))
     }
 
     if (isVideoFullscreen && playerMode == PlayerMode.VIDEO && exoPlayer != null) {

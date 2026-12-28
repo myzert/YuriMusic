@@ -362,11 +362,12 @@ fun FullPlayerSheet(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         player = exoPlayer
-                        useController = false
+                        useController = !allowVideoSwitch
                     }
                 },
                 update = { view ->
                     if (view.player !== exoPlayer) view.player = exoPlayer
+                    if (view.useController != !allowVideoSwitch) view.useController = !allowVideoSwitch
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -378,7 +379,7 @@ fun FullPlayerSheet(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .displayCutoutPadding()
-                        .padding(horizontal = 24.dp, vertical = if (fsControlsVisible) 68.dp else 28.dp)
+                        .padding(horizontal = 24.dp, vertical = if (allowVideoSwitch && fsControlsVisible) 68.dp else 28.dp)
                 )
             }
             fsSeekOverlayText?.let { msg ->
@@ -394,7 +395,7 @@ fun FullPlayerSheet(
                         .padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
-            if (fsControlsVisible) {
+            if (allowVideoSwitch && fsControlsVisible) {
                 // Top gradient scrim + title/artist & actions
                 Box(
                     modifier = Modifier

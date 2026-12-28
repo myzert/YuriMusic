@@ -327,16 +327,42 @@ fun FullPlayerSheet(
                 bars?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
         }
+        var fsControlsVisible by remember { mutableStateOf(true) }
+        var fsSeekOverlayText by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(fsControlsVisible, isPlaying) {
+            if (fsControlsVisible && isPlaying) {
+                delay(3500)
+                fsControlsVisible = false
+            }
+        }
+        LaunchedEffect(fsSeekOverlayText) {
+            if (fsSeekOverlayText != null) {
+                delay(750)
+                fsSeekOverlayText = null
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .pointerInput(positionMs, durationMs) {
+                    detectTapGestures(
+                        onTap = { fsControlsVisible = !fsControlsVisible },
+                        onDoubleTap = { offset ->
+                            val forward = offset.x > size.width / 2f
+                            val delta = if (forward) 10_000L else -10_000L
+                            val target = (positionMs + delta).coerceIn(0L, durationMs.coerceAtLeast(1L))
+                            onSeek(target)
+                            fsSeekOverlayText = if (forward) "+10s ▶▶" else "◀◀ -10s"
+                        }
+                    )
+                }
         ) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         player = exoPlayer
-                        useController = true
+                        useController = false
                     }
                 },
                 update = { view ->
@@ -352,37 +378,178 @@ fun FullPlayerSheet(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .displayCutoutPadding()
-                        .padding(horizontal = 24.dp, vertical = 28.dp)
+                        .padding(horizontal = 24.dp, vertical = if (fsControlsVisible) 68.dp else 28.dp)
                 )
             }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .displayCutoutPadding()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (videoSubtitles.isNotEmpty()) {
-                    SubtitleTogglePill(
-                        selectedTrack = selectedSubtitleTrack,
-                        isLoading = isSubtitlesLoading,
-                        accentColor = p.accent,
-                        onClick = { showSubtitlePicker = true }
-                    )
-                }
-                IconButton(
-                    onClick = { isVideoFullscreen = false },
+            fsSeekOverlayText?.let { msg ->
+                Text(
+                    text = msg,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
                     modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                        .border(1.5.dp, p.accent, RoundedCornerShape(8.dp))
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+            if (fsControlsVisible) {
+                // Top gradient scrim + title/artist & actions
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)
+                            )
+                        )
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.FullscreenExit,
-                        contentDescription = "Exit Fullscreen",
-                        tint = Color.White
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(end = 180.dp)
+                    ) {
+                        Text(
+                            text = track.title,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = track.artist,
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (videoSubtitles.isNotEmpty()) {
+                            SubtitleTogglePill(
+                                selectedTrack = selectedSubtitleTrack,
+                                isLoading = isSubtitlesLoading,
+                                accentColor = p.accent,
+                                onClick = { showSubtitlePicker = true }
+                            )
+                        }
+                        IconButton(onClick = { shareCurrentTrack() }) {
+                            Icon(Icons.Default.Share, "Share", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                        IconButton(onClick = onToggleLike) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Default.CheckCircle else Icons.Default.FavoriteBorder,
+                                contentDescription = if (isLiked) "Liked" else "Like",
+                                tint = if (isLiked) Color(0xFF1DB954) else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        IconButton(onClick = { isVideoFullscreen = false; activePopup = PlayerPopupType.MODES_QUALITY }) {
+                            Icon(Icons.Default.Settings, "Video settings", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+
+                // Centered Spotify-style transport controls
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onPrevious,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable { onTogglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.Black,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onNext,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp))
+                    }
+                }
+
+                // Bottom gradient scrim + slim seekbar + time + exit fullscreen
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                            )
+                        )
+                        .navigationBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    val safeDuration = durationMs.coerceAtLeast(1L)
+                    Slider(
+                        value = (positionMs.coerceIn(0L, safeDuration)).toFloat(),
+                        onValueChange = { onSeek(it.toLong()) },
+                        valueRange = 0f..safeDuration.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(20.dp)
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatMs(positionMs),
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = formatMs(durationMs),
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp
+                            )
+                            IconButton(
+                                onClick = { isVideoFullscreen = false },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FullscreenExit,
+                                    contentDescription = "Exit Fullscreen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -498,29 +665,34 @@ fun FullPlayerSheet(
                             update = { view -> if (view.player !== exoPlayer) view.player = exoPlayer },
                             modifier = Modifier.fillMaxSize()
                         )
-                        Text(
-                            text = videoQuality.label.substringBefore(" "),
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
+                        Row(
                             modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .clickable { activePopup = PlayerPopupType.MODES_QUALITY }
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                        if (videoSubtitles.isNotEmpty()) {
-                            SubtitleTogglePill(
-                                selectedTrack = selectedSubtitleTrack,
-                                isLoading = isSubtitlesLoading,
-                                accentColor = p.accent,
-                                onClick = { showSubtitlePicker = true },
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (videoSubtitles.isNotEmpty()) {
+                                SubtitleTogglePill(
+                                    selectedTrack = selectedSubtitleTrack,
+                                    isLoading = isSubtitlesLoading,
+                                    accentColor = p.accent,
+                                    onClick = { showSubtitlePicker = true }
+                                )
+                            }
+                            IconButton(
+                                onClick = { activePopup = PlayerPopupType.MODES_QUALITY },
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
-                            )
+                                    .size(34.dp)
+                                    .background(Color.Black.copy(alpha = 0.50f), CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Video settings",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                         activeSubtitleCue?.let { cue ->
                             SubtitleOverlay(

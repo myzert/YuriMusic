@@ -44,6 +44,7 @@
                 <data android:host="open.spotify.com" />
                 <data android:host="deezer.com" />
                 <data android:host="www.deezer.com" />
+                <data android:host="music.yuri.biz.id" />
             </intent-filter>
 
             <!-- Share Sheet support for text links -->

@@ -1133,6 +1133,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (url.isBlank()) return
 
         viewModelScope.launch {
+            // 0. YuriMusic share links: https://music.yuri.biz.id/share/{type}/{id}
+            val yuriShareMatch = Regex(
+                """^https?://music\.yuri\.biz\.id/share/([^/?#]+)/([^/?#]+)""",
+                RegexOption.IGNORE_CASE
+            ).find(url)
+            if (yuriShareMatch != null) {
+                val shareType = yuriShareMatch.groupValues[1].lowercase()
+                val shareId = runCatching {
+                    java.net.URLDecoder.decode(yuriShareMatch.groupValues[2], "UTF-8")
+                }.getOrDefault(yuriShareMatch.groupValues[2]).trim()
+                if (shareId.isNotBlank()) {
+                    _recentUrls.value = store.addRecentUrl(url)
+                    when (shareType) {
+                        "song", "track", "video" -> {
+                            val isVideo = shareType == "video"
+                            val quickTrack = YuriTrack(
+                                id = shareId,
+                                title = "Loading...",
+                                artist = "YuriMusic",
+                                thumbnailUrl = "https://i.ytimg.com/vi/$shareId/hqdefault.jpg",
+                                isVideo = isVideo,
+                                isGeneralVideo = isVideo
+                            )
+                            playTrack(quickTrack)
+                            val upNext = YouTubeMusicClient.getUpNextQueue(shareId)
+                            upNext.tracks.firstOrNull { it.id == shareId }?.let { resolved ->
+                                _currentTrack.value = resolved
+                                persistPlaybackSnapshot()
+                            }
+                        }
+                        "album", "playlist" -> {
+                            val placeholder = YuriPlaylist(
+                                id = shareId,
+                                title = if (shareType == "album") "Loading album..." else "Loading playlist...",
+                                browseId = shareId,
+                                isLocal = false
+                            )
+                            onOpenLibrary()
+                            openPlaylist(placeholder)
+                        }
+                        "artist" -> {
+                            openArtistProfile(
+                                artistName = shareId,
+                                browseId = if (shareId.startsWith("UC")) shareId else null
+                            )
+                        }
+                        else -> {
+                            _errorBanner.value = "Unsupported share link type: $shareType"
+                        }
+                    }
+                    return@launch
+                }
+            }
+
             // 1. Playlist or album links (YouTube, YT Music, Spotify, Deezer)
             if (url.contains("list=", ignoreCase = true) ||
                 url.contains("/playlist/", ignoreCase = true) ||

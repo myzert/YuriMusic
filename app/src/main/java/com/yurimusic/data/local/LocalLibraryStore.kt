@@ -23,7 +23,6 @@ package com.yurimusic.data.local
 import android.content.Context
 import com.yurimusic.data.model.AudioQuality
 import com.yurimusic.data.model.AudioNormalizerLevel
-import com.yurimusic.data.model.DiscordOnlineStatus
 import com.yurimusic.data.model.DownloadedTrackEntry
 import com.yurimusic.data.model.LyricLine
 import com.yurimusic.data.model.LyricsFontScale
@@ -380,7 +379,7 @@ class LocalLibraryStore(context: Context) {
         }
     }
 
-    // --- Generic boolean / int / string settings (playback / display / RPC toggles) ---
+    // --- Generic boolean / int / string settings (playback / display toggles) ---
     fun getFlag(key: String, default: Boolean): Boolean = prefs.getBoolean("flag_$key", default)
 
     fun setFlag(key: String, value: Boolean) {
@@ -564,16 +563,6 @@ class LocalLibraryStore(context: Context) {
             })
         }
         prefs.edit().putString(KEY_DOWNLOADED_TRACKS, arr.toString()).apply()
-    }
-
-    // --- Discord & Extra Settings Enum Helpers ---
-    fun getDiscordOnlineStatus(): DiscordOnlineStatus =
-        prefs.getString(KEY_DISCORD_STATUS, null)?.let { name ->
-            DiscordOnlineStatus.entries.firstOrNull { it.name == name }
-        } ?: DiscordOnlineStatus.ONLINE
-
-    fun setDiscordOnlineStatus(status: DiscordOnlineStatus) {
-        prefs.edit().putString(KEY_DISCORD_STATUS, status.name).apply()
     }
 
     fun getLyricsFontScale(): LyricsFontScale =
@@ -862,7 +851,6 @@ class LocalLibraryStore(context: Context) {
         private const val KEY_SHUFFLE = "shuffle_enabled"
         private const val KEY_DIRECT_SEARCH_HISTORY = "direct_search_history"
         private const val KEY_DOWNLOADED_TRACKS = "downloaded_tracks"
-        private const val KEY_DISCORD_STATUS = "discord_online_status"
         private const val KEY_LYRICS_FONT_SCALE = "lyrics_font_scale"
         private const val KEY_NORMALIZER_LEVEL = "audio_normalizer_level"
         private const val KEY_DOWNLOAD_QUALITY = "download_audio_quality"

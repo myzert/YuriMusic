@@ -46,9 +46,8 @@ YuriMusic streams music and music videos from YouTube Music without ads, with a 
 - **Playlists**: create, rename, set a cover, Smart Mix generator, Enhance recommendations, pin, duplicate, search inside, shuffle and delete with confirmation.
 - **Import**: bring playlists from YouTube, YouTube Music, Spotify and Deezer links; share-sheet and deep-link support.
 
-### Discord Rich Presence & Privacy
-- **Discord Status (`Listening to YuriMusic`)**: optional Gateway v10 Rich Presence integration showing the active song, artist, album/video mode, progress bar, song cover art, YuriMusic app icon, and **`Listen on YuriMusic`** / **`Get YuriMusic`** buttons. Automatically clears when paused by default and requires a warning acknowledgment + live token verification before enabling.
-- **Private Session**: pauses listening history recording and temporarily disconnects Discord Rich Presence while active.
+### Privacy
+- **Private Session**: pauses listening history recording while active.
 
 ### Personalise
 - Dark mode and a light "manga paper" mode, preset or custom (`#RRGGBB`) accent colours, alternate launcher icons, optional vinyl cover.
@@ -80,7 +79,6 @@ app/src/main/java/com/yurimusic/
 │   ├── api/                 # InnerTube client, stream resolver, lyrics & playlist importer
 │   ├── local/               # LocalLibraryStore & OfflineDownloadManager
 │   └── model/               # Data models
-├── discord/                 # DiscordRpcManager (Gateway v10 Rich Presence & external assets)
 ├── player/                  # YuriMediaService: background playback, notification, audio effects
 ├── ui/
 │   ├── components/          # Shared Compose components, artwork colour extraction
@@ -139,11 +137,10 @@ Issues and pull requests are welcome.
 
 ## Warnings & Disclaimer
 
-> **Important:** Please read [WARNINGS.md](./WARNINGS.md) before enabling **Discord Rich Presence** or using high-gain **Audio Normalizer** levels.
-> - Discord Gateway user-token presence violates Discord's Terms of Service and is used strictly at your own risk; never share your token.
-> - Every new feature in YuriMusic (Discord RPC, Copy Lyrics, Offline Downloads, Spotify-style Direct Search History, Audio Normalizer, Smooth Fade, Private Session) can be toggled and configured individually in **Settings**.
+> **Important:** Please read [WARNINGS.md](./WARNINGS.md) before using high-gain **Audio Normalizer** levels.
+> - Optional playback, privacy, library and appearance features can be configured in **Settings**.
 
-YuriMusic is an independent project. It is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify, Deezer or Discord. All trademarks belong to their owners. Use it in line with the terms of the services you access, and support artists by using official platforms.
+YuriMusic is an independent project. It is not affiliated with, endorsed by or sponsored by YouTube, Google, Spotify or Deezer. All trademarks belong to their owners. Use it in line with the terms of the services you access, and support artists by using official platforms.
 
 See [CHANGELOG.md](./CHANGELOG.md) for the full update log.
 

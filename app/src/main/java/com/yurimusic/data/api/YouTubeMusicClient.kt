@@ -33,6 +33,7 @@ import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -1144,6 +1145,11 @@ object YouTubeMusicClient {
             }
             deferred.complete(resolved)
             resolved
+        } catch (t: CancellationException) {
+            // A newer track was selected. Do not turn that normal cancellation into
+            // a failed stream (which would incorrectly auto-skip the old track).
+            deferred.completeExceptionally(t)
+            throw t
         } catch (t: Throwable) {
             deferred.complete(null)
             null
@@ -1878,11 +1884,15 @@ object YouTubeMusicClient {
         val parts = metaText.split("•").map { it.trim() }.filter { it.isNotBlank() }
         if (parts.firstOrNull()?.equals("Episode", ignoreCase = true) == true) return null
         val durationPart = parts.lastOrNull { it.matches(Regex("\\d+:\\d{2}(:\\d{2})?")) } ?: ""
+        val viewCountPart = parts.firstOrNull {
+            Regex("(?i).*(views?|ditonton|plays?|kali diputar).*").matches(it)
+        }.orEmpty()
         val artistPart = parts.firstOrNull {
             !it.equals("Song", ignoreCase = true) &&
                 !it.equals("Video", ignoreCase = true) &&
-                it != durationPart
-        } ?: metaText.ifBlank { "YT Music" }
+                it != durationPart &&
+                it != viewCountPart
+        } ?: parts.firstOrNull { it != durationPart && it != viewCountPart }.orEmpty().ifBlank { "YT Music" }
 
         var artistBrowseId: String? = null
         val metaRuns = metaObj?.optJSONArray("runs")
@@ -1915,6 +1925,7 @@ object YouTubeMusicClient {
             durationSeconds = parseDurationSeconds(durationPart),
             thumbnailUrl = thumb,
             isVideo = isVideo,
+            viewCountText = viewCountPart,
             playlistId = playlistId
         )
     }

@@ -20,6 +20,7 @@
 
 package com.yurimusic.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.History
@@ -64,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +75,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -148,14 +153,42 @@ fun SearchScreen(
     val p = LocalYuriPalette.current
     val focus = LocalFocusManager.current
     var showVideoUrlDialog by remember { mutableStateOf(false) }
+    var isSearchInputOpen by remember { mutableStateOf(false) }
     val showAnyVideoFeature = enableMusicVideos || enableGeneralYtVideo
     val hasResults = results.tracks.isNotEmpty() || results.playlists.isNotEmpty() || results.artists.isNotEmpty()
-    val showSuggestions = query.isNotBlank() && suggestions.isNotEmpty() && !isSearching
+    val showSuggestions = query.isNotBlank() && suggestions.isNotEmpty()
     val pastedUrl = remember(query) { YouTubeMusicClient.extractFirstUrl(query) }
 
     fun submit(q: String) {
+        if (q.isBlank()) return
         focus.clearFocus()
+        isSearchInputOpen = false
         onSearch(q)
+    }
+
+    if (isSearchInputOpen) {
+        BackHandler {
+            focus.clearFocus()
+            isSearchInputOpen = false
+        }
+        SearchInputPage(
+            query = query,
+            suggestions = suggestions,
+            history = history,
+            pastedUrl = pastedUrl,
+            showAnyVideoFeature = showAnyVideoFeature,
+            onQueryChange = onQueryChange,
+            onBack = {
+                focus.clearFocus()
+                isSearchInputOpen = false
+            },
+            onSubmit = { submit(it) },
+            onRemoveHistory = onRemoveHistory,
+            onClearHistory = onClearHistory,
+            onPlayVideoUrl = onPlayVideoUrl,
+            onOpenOrImportUrl = onOpenOrImportUrl
+        )
+        return
     }
 
     if (showVideoUrlDialog && showAnyVideoFeature) {
@@ -213,10 +246,10 @@ fun SearchScreen(
                 }
             }
         }
-        SearchBar(
+        SearchBarTrigger(
             query = query,
-            onQueryChange = onQueryChange,
-            onSubmit = { submit(query) }
+            onClick = { isSearchInputOpen = true },
+            onClear = { onQueryChange("") }
         )
 
         if (!pastedUrl.isNullOrBlank()) {
@@ -262,8 +295,12 @@ fun SearchScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
+        if (showSuggestions && hasResults) {
+            SuggestionStrip(suggestions = suggestions, onPick = { submit(it) })
+        }
+
         when {
-            showSuggestions && !hasResults && !isSearching -> SuggestionList(
+            showSuggestions && !hasResults -> SuggestionList(
                 suggestions = suggestions,
                 onPick = { submit(it) },
                 onFill = onQueryChange
@@ -311,8 +348,192 @@ fun SearchScreen(
 }
 
 @Composable
+private fun SearchBarTrigger(query: String, onClick: () -> Unit, onClear: () -> Unit) {
+    val p = LocalYuriPalette.current
+    val barColor = if (p.isLight) p.surfaceElevated else Color.White
+    val textColor = Color(0xFF121212)
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(barColor)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Search, contentDescription = null, tint = textColor, modifier = Modifier.size(24.dp))
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = if (query.isEmpty()) "What do you want to listen to?" else query,
+            color = if (query.isEmpty()) Color(0xFF535353) else textColor,
+            fontSize = 15.sp,
+            fontWeight = if (query.isEmpty()) FontWeight.Medium else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (query.isNotEmpty()) {
+            IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Clear", tint = textColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchInputPage(
+    query: String,
+    suggestions: List<String>,
+    history: List<String>,
+    pastedUrl: String?,
+    showAnyVideoFeature: Boolean,
+    onQueryChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onSubmit: (String) -> Unit,
+    onRemoveHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onPlayVideoUrl: (String, Boolean, (Boolean, String) -> Unit) -> Unit,
+    onOpenOrImportUrl: (String) -> Unit
+) {
+    val p = LocalYuriPalette.current
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.background)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = p.ink
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(p.surfaceElevated)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search songs, artists, albums...",
+                            color = p.muted,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = p.ink, fontWeight = FontWeight.Medium, fontSize = 15.sp),
+                        cursorBrush = SolidColor(p.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSubmit(query) }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear", tint = p.ink, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        if (!pastedUrl.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            PastedUrlActionCard(
+                url = pastedUrl,
+                onPlayVideo = { onPlayVideoUrl(pastedUrl, true) { _, _ -> } },
+                onPlayAudio = { onPlayVideoUrl(pastedUrl, false) { _, _ -> } },
+                onImportLink = { onOpenOrImportUrl(pastedUrl) },
+                showVideoOption = showAnyVideoFeature
+            )
+        }
+
+        when {
+            query.isNotBlank() && suggestions.isNotEmpty() -> SuggestionList(
+                suggestions = suggestions,
+                onPick = { onSubmit(it) },
+                onFill = onQueryChange
+            )
+
+            query.isBlank() && history.isNotEmpty() -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Recent searches", color = p.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Clear",
+                            color = p.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onClearHistory() }
+                        )
+                    }
+                }
+                items(history) { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSubmit(item) }
+                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.History, null, tint = p.muted, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Text(
+                            text = item,
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { onQueryChange("$item ") }) {
+                            Icon(Icons.Default.NorthWest, contentDescription = "Use", tint = p.muted, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { onRemoveHistory(item) }) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = p.muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onSubmit: () -> Unit) {
     val p = LocalYuriPalette.current
+    val focusRequester = remember { FocusRequester() }
     // Spotify uses a bright white bar on dark; on the light theme use a soft grey bar
     val barColor = if (p.isLight) p.surfaceElevated else Color.White
     val textColor = Color(0xFF121212)
@@ -323,6 +544,7 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onSubmit: 
             .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(barColor)
+            .clickable { focusRequester.requestFocus() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -346,13 +568,43 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onSubmit: 
                 cursorBrush = SolidColor(textColor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
             )
         }
         if (query.isNotEmpty()) {
             IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.Close, contentDescription = "Clear", tint = textColor)
             }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionStrip(
+    suggestions: List<String>,
+    onPick: (String) -> Unit
+) {
+    val p = LocalYuriPalette.current
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        items(suggestions.take(6), key = { "suggestion_$it" }) { suggestion ->
+            Text(
+                text = suggestion,
+                color = p.ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(p.surfaceElevated)
+                    .clickable { onPick(suggestion) }
+                    .padding(horizontal = 13.dp, vertical = 9.dp)
+            )
         }
     }
 }

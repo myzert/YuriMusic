@@ -1736,7 +1736,9 @@ private fun LyricsPanel(
     }
 
     // Keep the active line in the upper third, like Spotify (snappy scroll without lag)
-    LaunchedEffect(syncPos.scrollTargetIdx, viewType) {
+    // A different song can have the same active line index as the previous one.
+    // Include the track identity so the lyrics jump to the matching line immediately.
+    LaunchedEffect(trackTitle, syncPos.scrollTargetIdx, viewType) {
         val targetIdx = syncPos.scrollTargetIdx
         if (viewType == LyricsViewType.PER_MINUTE && targetIdx >= 0 && syncedLyrics.isNotEmpty()) {
             val info = listState.layoutInfo
@@ -2029,8 +2031,8 @@ private fun LyricsPanel(
                                         text = line,
                                         color = color,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = ((if (synced) 22f else 20f) * scale).sp,
-                                        lineHeight = ((if (synced) 29f else 27f) * scale).sp
+                                        fontSize = ((if (!synced) 20f else if (isActive) 26f else 22f) * scale).sp,
+                                        lineHeight = ((if (!synced) 27f else if (isActive) 33f else 29f) * scale).sp
                                     )
                                     if (!secondary.isNullOrBlank() && secondary != line) {
                                         Text(
@@ -2663,7 +2665,7 @@ private fun SpotifyLyricsCard(
     val pillFg = if (isLight) Color.White else Color.Black
 
     // Glide the active line to the top of the card, like Spotify.
-    LaunchedEffect(syncPos.scrollTargetIdx, lines.size) {
+    LaunchedEffect(syncPos.scrollTargetIdx, lines.size, syncedLyrics) {
         val targetIdx = syncPos.scrollTargetIdx
         if (!synced || targetIdx < 0) return@LaunchedEffect
         val target = (targetIdx - 1).coerceAtLeast(0)

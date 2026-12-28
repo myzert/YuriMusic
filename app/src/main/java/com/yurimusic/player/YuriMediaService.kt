@@ -459,9 +459,15 @@ class YuriMediaService : MediaSessionService() {
         return mediaSession
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player != null && (!player.playWhenReady || player.mediaItemCount == 0)) {
+        // Keep the media notification standby when a track is loaded, even if paused.
+        if (player == null || player.mediaItemCount == 0) {
             stopSelf()
         }
     }

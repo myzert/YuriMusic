@@ -296,7 +296,10 @@ private fun YuriMusicRoot(
     var optionsTrack by remember { mutableStateOf<YuriTrack?>(null) }
     var openQueueSignal by remember { mutableStateOf(0) }
     // Reset once the player closes, so opening it normally doesn't jump to the queue
-    LaunchedEffect(isPlayerExpanded) { if (!isPlayerExpanded) openQueueSignal = 0 }
+    LaunchedEffect(isPlayerExpanded) {
+        vm.setFullPlayerVisible(isPlayerExpanded)
+        if (!isPlayerExpanded) openQueueSignal = 0
+    }
     // Liked Songs / Recently played opened from Home or Library
     var libraryCollection by remember { mutableStateOf<String?>(null) }
 
@@ -322,6 +325,8 @@ private fun YuriMusicRoot(
     val homeShelves by vm.homeShelves.collectAsState()
     val isHomeLoading by vm.isHomeLoading.collectAsState()
     val selectedMood by vm.selectedMood.collectAsState()
+    val selectedGenre by vm.selectedGenre.collectAsState()
+    val preferredGenres by vm.preferredGenres.collectAsState()
     val dailyMixDismissedDay by vm.dailyMixDismissedDay.collectAsState()
     val showDailyMix by vm.showDailyMix.collectAsState()
     val artworkBackground by vm.artworkBackground.collectAsState()
@@ -399,18 +404,6 @@ private fun YuriMusicRoot(
 
     val likedIds = remember(likedTracks) { likedTracks.map { it.id }.toSet() }
 
-    val discordRpcEnabled by vm.discordRpcEnabled.collectAsState()
-    val discordRpcWarningAccepted by vm.discordRpcWarningAccepted.collectAsState()
-    val discordToken by vm.discordToken.collectAsState()
-    val discordOnlineStatus by vm.discordOnlineStatus.collectAsState()
-    val discordAppName by vm.discordAppName.collectAsState()
-    val discordApplicationId by vm.discordApplicationId.collectAsState()
-    val discordShowTimestamps by vm.discordShowTimestamps.collectAsState()
-    val discordHideWhenPaused by vm.discordHideWhenPaused.collectAsState()
-    val discordShowAlbum by vm.discordShowAlbum.collectAsState()
-    val discordShowCoverAndIcon by vm.discordShowCoverAndIcon.collectAsState()
-    val discordShowGetYuriButton by vm.discordShowGetYuriButton.collectAsState()
-    val discordRpcConnectionState by vm.discordRpcConnectionState.collectAsState()
 
     val enableLyricsCopy by vm.enableLyricsCopy.collectAsState()
     val lyricsCopyIncludeHeader by vm.lyricsCopyIncludeHeader.collectAsState()
@@ -833,7 +826,14 @@ private fun YuriMusicRoot(
                         else Modifier
                     )
             ) {
-                GreenYuriMangaBackground()
+                if (!showSettings && activeTab == MainTab.HOME && openedArtist == null &&
+                    openedPlaylist == null && libraryCollection == null
+                ) {
+                    // Keep Home clean and lightweight like a music streaming app.
+                    Box(Modifier.fillMaxSize().background(p.background))
+                } else {
+                    GreenYuriMangaBackground()
+                }
 
                 val artistProfile = openedArtist
                 if (showSettings) {
@@ -860,18 +860,6 @@ private fun YuriMusicRoot(
                             updateState = updateState,
                             autoCheckUpdates = autoCheckUpdates,
                             updateNotifications = updateNotifications,
-                            discordRpcEnabled = discordRpcEnabled,
-                            discordRpcWarningAccepted = discordRpcWarningAccepted,
-                            discordToken = discordToken,
-                            discordOnlineStatus = discordOnlineStatus,
-                            discordAppName = discordAppName,
-                            discordApplicationId = discordApplicationId,
-                            discordShowTimestamps = discordShowTimestamps,
-                            discordHideWhenPaused = discordHideWhenPaused,
-                            discordShowAlbum = discordShowAlbum,
-                            discordShowCoverAndIcon = discordShowCoverAndIcon,
-                            discordShowGetYuriButton = discordShowGetYuriButton,
-                            discordRpcConnectionState = discordRpcConnectionState,
                             enableLyricsCopy = enableLyricsCopy,
                             lyricsCopyIncludeHeader = lyricsCopyIncludeHeader,
                             lyricsTapLineToCopy = lyricsTapLineToCopy,
@@ -927,18 +915,6 @@ private fun YuriMusicRoot(
                             onOpenUpdate = vm::openUpdatePopup,
                             onSetAutoCheckUpdates = vm::setAutoCheckUpdates,
                             onSetUpdateNotifications = vm::setUpdateNotifications,
-                            onTestDiscordToken = vm::testDiscordTokenConnection,
-                            onEnableDiscordRpc = vm::enableDiscordRpc,
-                            onDisableDiscordRpc = vm::disableDiscordRpc,
-                            onUpdateDiscordToken = vm::updateDiscordToken,
-                            onSetDiscordOnlineStatus = vm::setDiscordOnlineStatus,
-                            onSetDiscordAppName = vm::setDiscordAppName,
-                            onSetDiscordApplicationId = vm::setDiscordApplicationId,
-                            onSetDiscordShowTimestamps = vm::setDiscordShowTimestamps,
-                            onSetDiscordHideWhenPaused = vm::setDiscordHideWhenPaused,
-                            onSetDiscordShowAlbum = vm::setDiscordShowAlbum,
-                            onSetDiscordShowCoverAndIcon = vm::setDiscordShowCoverAndIcon,
-                            onSetDiscordShowGetYuriButton = vm::setDiscordShowGetYuriButton,
                             onSetEnableLyricsCopy = vm::setEnableLyricsCopy,
                             onSetLyricsCopyIncludeHeader = vm::setLyricsCopyIncludeHeader,
                             onSetLyricsTapLineToCopy = vm::setLyricsTapLineToCopy,
@@ -1004,6 +980,7 @@ private fun YuriMusicRoot(
                             isPlaying = isPlaying,
                             likedIds = likedIds,
                             onSelectMood = vm::selectMood,
+                            onSelectGenre = vm::selectGenre,
                             onRefresh = vm::loadHome,
                             onPlayTrack = { track, list ->
                                 vm.playTrack(
@@ -1011,6 +988,8 @@ private fun YuriMusicRoot(
                                     list,
                                     sourceLabel = if (selectedMood != null) {
                                         "PLAYING FROM ${selectedMood!!.label.uppercase()}"
+                                    } else if (selectedGenre != null) {
+                                        "PLAYING FROM ${selectedGenre!!.uppercase()}"
                                     } else {
                                         "PLAYING FROM HOME"
                                     },
@@ -1034,7 +1013,9 @@ private fun YuriMusicRoot(
                                 libraryCollection = com.yurimusic.ui.screens.COLLECTION_LIKED
                                 activeTab = MainTab.PLAYLIST
                             },
-                            onTogglePlayPause = vm::togglePlayPause
+                            onTogglePlayPause = vm::togglePlayPause,
+                            preferredGenres = preferredGenres,
+                            selectedGenre = selectedGenre
                         )
 
                         MainTab.SEARCH -> SearchScreen(

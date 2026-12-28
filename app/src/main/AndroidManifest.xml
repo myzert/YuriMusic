@@ -123,6 +123,18 @@
                 android:resource="@xml/yuri_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.YuriCompactWidgetProvider"
+            android:exported="true"
+            android:label="YuriMusic Compact">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yuri_widget_compact_info" />
+        </receiver>
+
         <!--
             Code on the Go / AndroidIDE injects a "log sender" into debug builds. On Android 12+
             (and aggressively on vivo / OriginOS) it crashes the app at startup with

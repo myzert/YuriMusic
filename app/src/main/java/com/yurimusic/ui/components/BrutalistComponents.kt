@@ -397,29 +397,34 @@ fun GreenYuriVinylEmblem(
     modifier: Modifier = Modifier
 ) {
     val p = LocalYuriPalette.current
-    val infinite = rememberInfiniteTransition(label = "vinyl_mini")
-    val angle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(4500, easing = LinearEasing)),
-        label = "rot"
-    )
-    Canvas(
-        modifier = modifier
-            .size(36.dp)
-            .graphicsLayer { rotationZ = if (isPlaying) angle else 0f }
-    ) {
+    if (isPlaying) {
+        val infinite = rememberInfiniteTransition(label = "vinyl_mini")
+        val angle by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(4500, easing = LinearEasing)),
+            label = "rot"
+        )
+        MiniVinylDisc(modifier.graphicsLayer { rotationZ = angle }, p.accent)
+    } else {
+        MiniVinylDisc(modifier, p.accent)
+    }
+}
+
+@Composable
+private fun MiniVinylDisc(modifier: Modifier, accent: Color) {
+    Canvas(modifier = modifier.size(36.dp)) {
         val r = size.minDimension / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
-        drawCircle(color = p.accent, radius = r, center = center)
+        drawCircle(color = accent, radius = r, center = center)
         drawCircle(color = YuriColors.PureBlack, radius = r * 0.85f, center = center)
         drawCircle(
-            color = p.accent.copy(alpha = 0.55f),
+            color = accent.copy(alpha = 0.55f),
             radius = r * 0.60f,
             center = center,
             style = Stroke(width = 1.4.dp.toPx())
         )
-        drawCircle(color = p.accent, radius = r * 0.30f, center = center)
+        drawCircle(color = accent, radius = r * 0.30f, center = center)
         drawCircle(color = YuriColors.PureBlack, radius = r * 0.10f, center = center)
     }
 }
@@ -587,6 +592,15 @@ fun BrutalistVisualizerBars(
     modifier: Modifier = Modifier
 ) {
     val p = LocalYuriPalette.current
+    if (!isPlaying) {
+        VisualizerBars(listOf(0.25f, 0.45f, 0.3f, 0.2f), modifier, p.accent)
+    } else {
+        AnimatedVisualizerBars(modifier, p.accent)
+    }
+}
+
+@Composable
+private fun AnimatedVisualizerBars(modifier: Modifier, accent: Color) {
     val infinite = rememberInfiniteTransition(label = "viz")
     val bar1 by infinite.animateFloat(
         initialValue = 0.25f, targetValue = 1f,
@@ -604,8 +618,11 @@ fun BrutalistVisualizerBars(
         initialValue = 0.8f, targetValue = 0.2f,
         animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "b4"
     )
-    val heights = if (isPlaying) listOf(bar1, bar2, bar3, bar4) else listOf(0.25f, 0.45f, 0.3f, 0.2f)
+    VisualizerBars(listOf(bar1, bar2, bar3, bar4), modifier, accent)
+}
 
+@Composable
+private fun VisualizerBars(heights: List<Float>, modifier: Modifier, accent: Color) {
     Row(
         modifier = modifier.height(20.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -616,7 +633,7 @@ fun BrutalistVisualizerBars(
                 modifier = Modifier
                     .width(4.5.dp)
                     .height((20 * frac).dp)
-                    .background(p.accent, RoundedCornerShape(1.dp))
+                    .background(accent, RoundedCornerShape(1.dp))
             )
         }
     }
@@ -707,6 +724,10 @@ fun TrackRowItem(
                         if (track.durationText.isNotBlank()) {
                             append(" • ")
                             append(track.durationText)
+                        }
+                        if (track.viewCountText.isNotBlank()) {
+                            append(" • ")
+                            append(track.viewCountText)
                         }
                     },
                     color = p.muted,

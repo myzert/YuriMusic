@@ -347,6 +347,16 @@ fun ArtistProfileScreen(
                                 lineHeight = 17.sp,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (mv.viewCountText.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = mv.viewCountText,
+                                    color = p.muted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

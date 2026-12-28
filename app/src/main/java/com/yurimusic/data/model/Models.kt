@@ -173,13 +173,6 @@ enum class AudioQuality(val label: String, val maxBitrateKbps: Int) {
     LOW("Data Saver (64k)", 75)
 }
 
-enum class DiscordOnlineStatus(val label: String, val gatewayValue: String) {
-    ONLINE("Online", "online"),
-    IDLE("Idle", "idle"),
-    DND("Do Not Disturb", "dnd"),
-    INVISIBLE("Invisible", "invisible")
-}
-
 enum class LyricsFontScale(val label: String, val multiplier: Float) {
     COMPACT("Compact", 0.86f),
     NORMAL("Normal", 1.0f),

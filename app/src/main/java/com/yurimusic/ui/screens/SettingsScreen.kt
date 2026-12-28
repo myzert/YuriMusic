@@ -21,7 +21,12 @@
 package com.yurimusic.ui.screens
 
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,18 +66,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -83,6 +81,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,8 +94,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -103,17 +102,36 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.yurimusic.data.model.AudioNormalizerLevel
 import com.yurimusic.data.model.AudioQuality
-import com.yurimusic.data.model.DiscordOnlineStatus
 import com.yurimusic.data.model.LyricsFontScale
 import com.yurimusic.data.model.VideoQuality
-import com.yurimusic.discord.DiscordRpcConnectionState
-import com.yurimusic.discord.DiscordRpcManager
 import com.yurimusic.ui.components.BrutalistChip
 import com.yurimusic.ui.components.DevicePickerSheet
 import com.yurimusic.ui.theme.AccentColorPresets
 import com.yurimusic.ui.theme.LocalYuriPalette
 import com.yurimusic.util.DeviceSupport
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private enum class SettingsCategory(
+    val group: String,
+    val title: String,
+    val description: String,
+    val icon: ImageVector
+) {
+    DEVICES("Listening", "Audio & devices", "Output device and phone sound", Icons.Default.Speaker),
+    MEDIA("Listening", "Video & media", "Music videos and YouTube playback", Icons.Default.Image),
+    PLAYBACK("Listening", "Playback", "Autoplay, fades and playback behavior", Icons.Default.BatteryChargingFull),
+    QUALITY("Listening", "Quality", "Audio and video stream quality", Icons.Default.Equalizer),
+    LYRICS("Personalization", "Lyrics & copy", "Lyrics display and copy options", Icons.Default.GraphicEq),
+    DISPLAY("Personalization", "Display", "Theme, artwork and app icon", Icons.Default.Image),
+    RECOMMENDATIONS("Personalization", "Recommendations", "Artists and genres for Home", Icons.Default.Favorite),
+    OFFLINE("Your library", "Offline downloads", "Downloads, quality and storage", Icons.Default.Download),
+    SEARCH("Your library", "Search & history", "Search history preferences", Icons.Default.History),
+    LIBRARY("Your library", "Library & privacy", "Clear history, cache and data", Icons.Default.DeleteOutline),
+    UPDATES("App", "Updates", "App updates and release notes", Icons.Default.SystemUpdate),
+    ABOUT("App", "About", "App details and open-source credits", Icons.Default.Info)
+}
 
 /** All toggles/values shown on the Settings screen. */
 data class SettingsState(
@@ -138,19 +156,6 @@ data class SettingsState(
     val updateState: com.yurimusic.update.UpdateState = com.yurimusic.update.UpdateState.Idle,
     val autoCheckUpdates: Boolean = true,
     val updateNotifications: Boolean = true,
-    // Discord Rich Presence
-    val discordRpcEnabled: Boolean = false,
-    val discordRpcWarningAccepted: Boolean = false,
-    val discordToken: String = "",
-    val discordOnlineStatus: DiscordOnlineStatus = DiscordOnlineStatus.ONLINE,
-    val discordAppName: String = "YuriMusic",
-    val discordApplicationId: String = "",
-    val discordShowTimestamps: Boolean = true,
-    val discordHideWhenPaused: Boolean = true,
-    val discordShowAlbum: Boolean = true,
-    val discordShowCoverAndIcon: Boolean = true,
-    val discordShowGetYuriButton: Boolean = true,
-    val discordRpcConnectionState: DiscordRpcConnectionState = DiscordRpcConnectionState.Disconnected,
     // Lyrics & Copy
     val enableLyricsCopy: Boolean = false,
     val lyricsCopyIncludeHeader: Boolean = true,
@@ -208,19 +213,6 @@ class SettingsActions(
     val onOpenUpdate: () -> Unit = {},
     val onSetAutoCheckUpdates: (Boolean) -> Unit = {},
     val onSetUpdateNotifications: (Boolean) -> Unit = {},
-    // Discord Rich Presence
-    val onTestDiscordToken: suspend (String) -> Result<String> = { Result.failure(IllegalStateException("Not wired")) },
-    val onEnableDiscordRpc: (String, Boolean) -> Unit = { _, _ -> },
-    val onDisableDiscordRpc: () -> Unit = {},
-    val onUpdateDiscordToken: (String) -> Unit = {},
-    val onSetDiscordOnlineStatus: (DiscordOnlineStatus) -> Unit = {},
-    val onSetDiscordAppName: (String) -> Unit = {},
-    val onSetDiscordApplicationId: (String) -> Unit = {},
-    val onSetDiscordShowTimestamps: (Boolean) -> Unit = {},
-    val onSetDiscordHideWhenPaused: (Boolean) -> Unit = {},
-    val onSetDiscordShowAlbum: (Boolean) -> Unit = {},
-    val onSetDiscordShowCoverAndIcon: (Boolean) -> Unit = {},
-    val onSetDiscordShowGetYuriButton: (Boolean) -> Unit = {},
     // Lyrics & Copy
     val onSetEnableLyricsCopy: (Boolean) -> Unit = {},
     val onSetLyricsCopyIncludeHeader: (Boolean) -> Unit = {},
@@ -253,19 +245,57 @@ class SettingsActions(
 fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
     val p = LocalYuriPalette.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var hexInput by remember(state.accentColorArgb) {
         mutableStateOf(String.format("#%06X", (0xFFFFFF and state.accentColorArgb.toInt())))
     }
     var toast by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
-    var showDiscordVerifyDialog by remember { mutableStateOf(false) }
-    var discordAppNameInput by remember(state.discordAppName) { mutableStateOf(state.discordAppName) }
-    var discordAppIdInput by remember(state.discordApplicationId) { mutableStateOf(state.discordApplicationId) }
-
+    var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     // Re-check things the user may have changed in system settings when we come back
     var bgAllowed by remember { mutableStateOf(DeviceSupport.isBackgroundPlaybackAllowed(context)) }
     var outputName by remember { mutableStateOf(DeviceSupport.currentOutputName(context)) }
     var showDevicePicker by remember { mutableStateOf(false) }
+    val photoIconPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val shortcutIcon = withContext(Dispatchers.IO) {
+                    runCatching { decodeShortcutIcon(context, uri) }.getOrNull()
+                }
+                toast = if (shortcutIcon == null) {
+                    "Couldn't read that image. Try another photo."
+                } else {
+                    runCatching {
+                        val shortcut = ShortcutInfo.Builder(
+                            context,
+                            "yurimusic_photo_${System.currentTimeMillis()}"
+                        )
+                            .setShortLabel("YuriMusic")
+                            .setLongLabel("YuriMusic — custom photo icon")
+                            .setIcon(Icon.createWithAdaptiveBitmap(shortcutIcon))
+                            .setIntent(
+                                Intent(context, com.yurimusic.MainActivity::class.java)
+                                    .setAction(Intent.ACTION_MAIN)
+                                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                            )
+                            .build()
+                        val manager = context.getSystemService(android.content.pm.ShortcutManager::class.java)
+                        if (manager == null || !manager.isRequestPinShortcutSupported) {
+                            "This launcher doesn't support custom home screen shortcuts."
+                        } else {
+                            if (manager.requestPinShortcut(shortcut, null)) {
+                                "Approve the YuriMusic shortcut to add your photo icon to Home."
+                            } else {
+                                "The launcher couldn't add the custom icon shortcut."
+                            }
+                        }
+                    }.getOrElse { "Couldn't create the shortcut on this launcher." }
+                }
+            }
+        }
+    }
+    BackHandler(enabled = selectedCategory != null) { selectedCategory = null }
 
     if (showDevicePicker) {
         DevicePickerSheet(
@@ -308,6 +338,8 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
         }
     }
 
+    val categoryGroups = remember { SettingsCategory.entries.groupBy { it.group }.toList() }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp)
@@ -319,11 +351,19 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                     .padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = actions.onBack) {
+                IconButton(onClick = {
+                    if (selectedCategory != null) selectedCategory = null else actions.onBack()
+                }) {
                     Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = p.ink)
                 }
-                Text("Settings", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                Text(selectedCategory?.title ?: "Settings", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 22.sp)
             }
+            Text(
+                selectedCategory?.description ?: "Make YuriMusic feel right for you",
+                color = p.muted,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 60.dp, bottom = 8.dp)
+            )
             toast?.let {
                 Text(
                     text = it,
@@ -339,8 +379,23 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+        if (selectedCategory == null) {
+            items(categoryGroups, key = { "settings_group_${it.first}" }) { (group, categories) ->
+                SettingsMenuGroupTitle(group)
+                categories.forEachIndexed { index, category ->
+                    SettingsCategoryRow(category) { selectedCategory = category }
+                    if (index < categories.lastIndex) {
+                        androidx.compose.material3.HorizontalDivider(
+                            color = p.border.copy(alpha = 0.45f),
+                            modifier = Modifier.padding(start = 62.dp, end = 18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // ---------------- Devices & phone ----------------
-        item { Header("Devices") }
+        if (selectedCategory == SettingsCategory.DEVICES) {
         item {
             NavRow(
                 icon = Icons.Default.Speaker,
@@ -390,8 +445,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             )
         }
 
+                }
+
         // ---------------- Music & Video ----------------
-        item { Header("Video & Media") }
+        if (selectedCategory == SettingsCategory.MEDIA) {
         item {
             SwitchRow(
                 "Show Music Videos (MV)",
@@ -427,12 +484,14 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- Playback ----------------
-        item { Header("Playback") }
+        if (selectedCategory == SettingsCategory.PLAYBACK) {
         item {
             SwitchRow(
                 "Private session",
-                "Don't record listening history and pause Discord RPC while active",
+                "Don't add plays to listening history while this session is active",
                 state.privateSession,
                 actions.onSetPrivateSession
             )
@@ -511,182 +570,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             )
         }
 
-        // ---------------- Discord Rich Presence ----------------
-        item { Header("Discord Rich Presence") }
-        item {
-            val statusSubtitle = when (val cs = state.discordRpcConnectionState) {
-                is DiscordRpcConnectionState.Connected -> "Terhubung sebagai ${cs.username} • Listening to ${state.discordAppName}"
-                is DiscordRpcConnectionState.Connecting -> "Menghubungkan ke Discord Gateway..."
-                is DiscordRpcConnectionState.Error -> "Error: ${cs.message}"
-                DiscordRpcConnectionState.Disconnected ->
-                    if (state.discordRpcEnabled) "Menunggu pemutaran / Private session aktif"
-                    else "Tampilkan status \"Listening to YuriMusic\" di profil Discord kamu"
-            }
-            SwitchRow(
-                title = "Discord Status (Listening to YuriMusic)",
-                subtitle = statusSubtitle,
-                checked = state.discordRpcEnabled,
-                onChange = { wantEnable ->
-                    if (!wantEnable) {
-                        actions.onDisableDiscordRpc()
-                        toast = "Discord RPC dinonaktifkan"
-                    } else {
-                        // Always show warning & verification popup before enabling
-                        showDiscordVerifyDialog = true
-                    }
                 }
-            )
-        }
-        item {
-            NavRow(
-                icon = Icons.Default.VerifiedUser,
-                title = "Verifikasi & Token Discord",
-                subtitle = if (state.discordToken.isBlank()) "Belum diatur — ketuk untuk verifikasi token"
-                else "Token tersimpan • Ketuk untuk ganti atau test koneksi",
-                trailing = if (state.discordRpcConnectionState is DiscordRpcConnectionState.Connected) "Live" else null,
-                onClick = { showDiscordVerifyDialog = true }
-            )
-        }
-        if (state.discordRpcEnabled || state.discordToken.isNotBlank()) {
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    Text("Discord online status", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-            }
-            item {
-                ChipRow {
-                    DiscordOnlineStatus.entries.forEach { st ->
-                        BrutalistChip(st.label, state.discordOnlineStatus == st, { actions.onSetDiscordOnlineStatus(st) })
-                    }
-                }
-            }
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Nama aplikasi di Discord (Listening to ...)", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(50))
-                                .background(p.surfaceElevated)
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            BasicTextField(
-                                value = discordAppNameInput,
-                                onValueChange = { discordAppNameInput = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
-                                cursorBrush = SolidColor(p.accent),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Save",
-                            color = p.onAccent,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(p.accent)
-                                .clickable {
-                                    actions.onSetDiscordAppName(discordAppNameInput)
-                                    toast = "Nama RPC: Listening to ${discordAppNameInput.trim().ifBlank { "YuriMusic" }}"
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-            }
-            item {
-                SwitchRow(
-                    "Show song progress bar",
-                    "Sync timestamps so Discord displays track duration",
-                    state.discordShowTimestamps,
-                    actions.onSetDiscordShowTimestamps
-                )
-            }
-            item {
-                SwitchRow(
-                    "Hide status when paused",
-                    "Clear Discord activity immediately while music is paused",
-                    state.discordHideWhenPaused,
-                    actions.onSetDiscordHideWhenPaused
-                )
-            }
-            item {
-                SwitchRow(
-                    "Show song cover art & YuriMusic icon",
-                    "Tampilkan cover album lagu (large) dan icon YuriMusic (small)",
-                    state.discordShowCoverAndIcon,
-                    actions.onSetDiscordShowCoverAndIcon
-                )
-            }
-            item {
-                SwitchRow(
-                    "Show \"Get YuriMusic\" & Listen buttons",
-                    "Tambahkan tombol Listen on YuriMusic & Get YuriMusic di kartu status",
-                    state.discordShowGetYuriButton,
-                    actions.onSetDiscordShowGetYuriButton
-                )
-            }
-            item {
-                SwitchRow(
-                    "Show album & video mode info",
-                    "Include album name and Video indicator on Discord card",
-                    state.discordShowAlbum,
-                    actions.onSetDiscordShowAlbum
-                )
-            }
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Custom Discord Application ID (opsional)", color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("Kosongkan untuk deteksi otomatis dari akun Discord kamu", color = p.muted, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(50))
-                                .background(p.surfaceElevated)
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            if (discordAppIdInput.isEmpty()) {
-                                Text("Auto-detect", color = p.muted, fontSize = 13.sp)
-                            }
-                            BasicTextField(
-                                value = discordAppIdInput,
-                                onValueChange = { discordAppIdInput = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = p.ink, fontSize = 13.sp),
-                                cursorBrush = SolidColor(p.accent),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Save",
-                            color = p.onAccent,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(p.accent)
-                                .clickable {
-                                    actions.onSetDiscordApplicationId(discordAppIdInput)
-                                    toast = if (discordAppIdInput.isBlank()) "Application ID: Auto" else "Application ID disimpan"
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-            }
-        }
 
         // ---------------- Lyrics & Copy ----------------
-        item { Header("Lyrics & Copy") }
+        if (selectedCategory == SettingsCategory.LYRICS) {
         item {
             SwitchRow(
                 "Enable Copy Lyrics",
@@ -726,8 +613,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- Offline Downloads ----------------
-        item { Header("Offline Downloads") }
+        if (selectedCategory == SettingsCategory.OFFLINE) {
         item {
             SwitchRow(
                 "Enable Offline Downloads",
@@ -809,8 +698,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- Search & History (Spotify UI) ----------------
-        item { Header("Search & History") }
+        if (selectedCategory == SettingsCategory.SEARCH) {
         item {
             SwitchRow(
                 "Spotify-style direct song history",
@@ -840,8 +731,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- Quality ----------------
-        item { Header("Audio quality") }
+        if (selectedCategory == SettingsCategory.QUALITY) {
         item {
             ChipRow {
                 AudioQuality.entries.forEach { q ->
@@ -849,7 +742,6 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 }
             }
         }
-        item { Header("Video quality") }
         item {
             ChipRow {
                 VideoQuality.entries.forEach { q ->
@@ -858,8 +750,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- Display ----------------
-        item { Header("Display") }
+        if (selectedCategory == SettingsCategory.DISPLAY) {
         item {
             SwitchRow("Light mode", "Manga-paper white theme", state.isMangaLight, actions.onSetMangaLight)
         }
@@ -979,9 +873,19 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 }
             }
         }
+        item {
+            NavRow(
+                icon = Icons.Default.Image,
+                title = "Use a photo as the Home icon",
+                subtitle = "Choose an image and add a YuriMusic shortcut to Home",
+                onClick = { photoIconPicker.launch("image/*") }
+            )
+        }
+
+                }
 
         // ---------------- Taste ----------------
-        item { Header("Your taste") }
+        if (selectedCategory == SettingsCategory.RECOMMENDATIONS) {
         item {
             NavRow(
                 icon = Icons.Default.Favorite,
@@ -991,8 +895,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             )
         }
 
+                }
+
         // ---------------- Storage ----------------
-        item { Header("Storage & privacy") }
+        if (selectedCategory == SettingsCategory.LIBRARY) {
         item {
             NavRow(Icons.Default.History, "Clear search history", "Remove recent searches") {
                 confirm = "Clear all recent searches?" to {
@@ -1027,8 +933,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- Updates ----------------
-        item { Header("Updates") }
+        if (selectedCategory == SettingsCategory.UPDATES) {
         item {
             val us = state.updateState
             val lastCheck = com.yurimusic.update.UpdateManager.lastCheck(context)
@@ -1130,8 +1038,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             }
         }
 
+                }
+
         // ---------------- About ----------------
-        item { Header("About") }
+        if (selectedCategory == SettingsCategory.ABOUT) {
         item {
             NavRow(
                 icon = Icons.Default.Info,
@@ -1141,8 +1051,10 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
             )
         }
 
+                }
+
         // ---------------- Credits ----------------
-        item { Header("Credits") }
+        if (selectedCategory == SettingsCategory.ABOUT) {
         item {
             NavRow(
                 icon = Icons.Default.GraphicEq,
@@ -1159,20 +1071,49 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
                 onClick = { openLink(context, "https://github.com/TeamNewPipe/NewPipeExtractor") }
             )
         }
-    }
+        item {
+            Text(
+                text = "Lisensi & Open Source",
+                color = p.muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.Info,
+                title = "YuriMusic License",
+                subtitle = "GNU General Public License v3.0 or later (GPL-3.0-or-later)",
+                onClick = { openLink(context, "https://www.gnu.org/licenses/gpl-3.0.html") }
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.Code,
+                title = "Jetpack Compose & AndroidX Media3",
+                subtitle = "UI toolkit & ExoPlayer media engine • Apache-2.0",
+                onClick = { openLink(context, "https://developer.android.com/jetpack/compose") }
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.Code,
+                title = "Coil Image Loader",
+                subtitle = "Async artwork & cover loading • Apache-2.0",
+                onClick = { openLink(context, "https://github.com/coil-kt/coil") }
+            )
+        }
+        item {
+            NavRow(
+                icon = Icons.Default.Code,
+                title = "OkHttp",
+                subtitle = "HTTP networking client • Apache-2.0",
+                onClick = { openLink(context, "https://github.com/square/okhttp") }
+            )
+        }        }
 
-    if (showDiscordVerifyDialog) {
-        DiscordWarningAndVerifyDialog(
-            initialToken = state.discordToken,
-            initialAccepted = state.discordRpcWarningAccepted,
-            onDismiss = { showDiscordVerifyDialog = false },
-            onTestToken = actions.onTestDiscordToken,
-            onConfirmEnable = { token, accepted ->
-                actions.onEnableDiscordRpc(token, accepted)
-                showDiscordVerifyDialog = false
-                toast = "Discord RPC aktif (Listening to ${state.discordAppName})"
-            }
-        )
+
     }
 
     confirm?.let { (question, action) ->
@@ -1194,15 +1135,49 @@ fun SettingsScreen(state: SettingsState, actions: SettingsActions) {
 }
 
 @Composable
-private fun Header(text: String) {
+private fun SettingsCategoryRow(category: SettingsCategory, onClick: () -> Unit) {
+    val p = LocalYuriPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(category.icon, contentDescription = null, tint = p.muted, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(category.title, color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(category.description, color = p.muted, fontSize = 12.sp)
+        }
+        Icon(Icons.Default.ChevronRight, contentDescription = "Open ${category.title}", tint = p.muted)
+    }
+}
+
+@Composable
+private fun SettingsMenuGroupTitle(title: String) {
     val p = LocalYuriPalette.current
     Text(
-        text = text,
-        color = p.ink,
+        title,
+        color = p.accent,
+        fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)
     )
+}
+
+private fun decodeShortcutIcon(context: android.content.Context, uri: Uri): android.graphics.Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 512 || bounds.outHeight / sampleSize > 512) {
+        sampleSize *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return context.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, options)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1286,192 +1261,4 @@ private fun openLink(context: android.content.Context, url: String) {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
-}
-
-@Composable
-private fun DiscordWarningAndVerifyDialog(
-    initialToken: String,
-    initialAccepted: Boolean,
-    onDismiss: () -> Unit,
-    onTestToken: suspend (String) -> Result<String>,
-    onConfirmEnable: (String, Boolean) -> Unit
-) {
-    val p = LocalYuriPalette.current
-    val scope = rememberCoroutineScope()
-    var tokenInput by remember { mutableStateOf(initialToken) }
-    var showToken by remember { mutableStateOf(false) }
-    var acceptedRisk by remember { mutableStateOf(initialAccepted) }
-    var isTesting by remember { mutableStateOf(false) }
-    var verifiedUser by remember { mutableStateOf<String?>(null) }
-    var verifyError by remember { mutableStateOf<String?>(null) }
-
-    val formatValid = remember(tokenInput) { DiscordRpcManager.isValidTokenFormat(tokenInput) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = p.surfaceElevated,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = p.accent, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Peringatan & Verifikasi Discord RPC", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Fitur ini memakai Discord Gateway WebSocket dengan token akun Discord kamu untuk menampilkan status \"Listening to YuriMusic\".\n\n" +
-                        "• Mengotomasi akun user melanggar Terms of Service Discord dan memiliki risiko keamanan akun.\n" +
-                        "• Token hanya disimpan secara lokal di perangkat ini dan tidak pernah dikirim ke server pihak ketiga.\n" +
-                        "• Jangan pernah membagikan token kamu ke siapa pun.",
-                    color = p.muted,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(p.surface)
-                        .clickable { acceptedRisk = !acceptedRisk }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = acceptedRisk,
-                        onCheckedChange = { acceptedRisk = it },
-                        colors = CheckboxDefaults.colors(checkedColor = p.accent, checkmarkColor = p.onAccent)
-                    )
-                    Text(
-                        text = "Saya mengerti risikonya dan bertanggung jawab penuh atas akun Discord saya.",
-                        color = p.ink,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp
-                    )
-                }
-
-                OutlinedTextField(
-                    value = tokenInput,
-                    onValueChange = {
-                        tokenInput = it
-                        verifiedUser = null
-                        verifyError = null
-                    },
-                    label = { Text("Discord Token", fontSize = 12.sp) },
-                    placeholder = { Text("Tempel token Discord...", fontSize = 12.sp) },
-                    singleLine = true,
-                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showToken = !showToken }) {
-                            Icon(
-                                imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = "Toggle token visibility",
-                                tint = p.muted
-                            )
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = p.accent,
-                        unfocusedBorderColor = p.border,
-                        focusedTextColor = p.ink,
-                        unfocusedTextColor = p.ink,
-                        focusedLabelColor = p.accent,
-                        unfocusedLabelColor = p.muted
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = when {
-                            tokenInput.isBlank() -> "Format: belum diisi"
-                            formatValid -> "Format token valid ✓"
-                            else -> "Format token tidak valid"
-                        },
-                        color = if (formatValid) p.accent else p.muted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (isTesting) "Menguji..." else "Verifikasi Koneksi",
-                        color = p.onAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (formatValid && !isTesting) p.accent else p.surface)
-                            .clickable(enabled = formatValid && !isTesting) {
-                                isTesting = true
-                                verifyError = null
-                                verifiedUser = null
-                                scope.launch {
-                                    val res = onTestToken(tokenInput)
-                                    isTesting = false
-                                    res.onSuccess { user -> verifiedUser = user }
-                                        .onFailure { err -> verifyError = err.message ?: "Verifikasi gagal" }
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-
-                if (isTesting) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Menghubungi Discord Gateway...", color = p.muted, fontSize = 12.sp)
-                    }
-                }
-                verifiedUser?.let { user ->
-                    Text(
-                        "✓ Terverifikasi sebagai: $user",
-                        color = p.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                verifyError?.let { err ->
-                    Text(err, color = p.alertRed, fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = acceptedRisk && formatValid && !isTesting,
-                onClick = {
-                    if (verifiedUser != null) {
-                        onConfirmEnable(tokenInput, true)
-                    } else {
-                        isTesting = true
-                        verifyError = null
-                        scope.launch {
-                            val res = onTestToken(tokenInput)
-                            isTesting = false
-                            res.onSuccess {
-                                onConfirmEnable(tokenInput, true)
-                            }.onFailure { err ->
-                                verifyError = err.message ?: "Verifikasi token gagal"
-                            }
-                        }
-                    }
-                }
-            ) {
-                Text(
-                    if (verifiedUser != null) "Aktifkan RPC" else "Verifikasi & Aktifkan",
-                    color = if (acceptedRisk && formatValid) p.accent else p.muted,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Batal", color = p.muted)
-            }
-        }
-    )
 }

@@ -41,7 +41,6 @@ import com.yurimusic.data.local.LocalLibraryStore
 import com.yurimusic.data.local.OfflineDownloadManager
 import com.yurimusic.data.model.AudioNormalizerLevel
 import com.yurimusic.data.model.AudioQuality
-import com.yurimusic.data.model.DiscordOnlineStatus
 import com.yurimusic.data.model.DownloadedTrackEntry
 import com.yurimusic.data.model.EqualizerPreset
 import com.yurimusic.data.model.HomeShelf
@@ -62,14 +61,14 @@ import com.yurimusic.data.model.VideoSubtitleTrack
 import com.yurimusic.data.model.YuriArtist
 import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
-import com.yurimusic.discord.DiscordRpcConfig
-import com.yurimusic.discord.DiscordRpcConnectionState
-import com.yurimusic.discord.DiscordRpcManager
 import com.yurimusic.player.YuriMediaService
 import com.yurimusic.widget.YuriMusicWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,42 +78,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = LocalLibraryStore(application)
     private val offlineManager = OfflineDownloadManager(application, store)
-
-    // --- Discord Rich Presence ("Listening to YuriMusic") ---
-    private val _discordRpcEnabled = MutableStateFlow(store.getFlag("discord_rpc_enabled", false))
-    val discordRpcEnabled: StateFlow<Boolean> = _discordRpcEnabled.asStateFlow()
-
-    private val _discordRpcWarningAccepted = MutableStateFlow(store.getFlag("discord_rpc_warning_accepted", false))
-    val discordRpcWarningAccepted: StateFlow<Boolean> = _discordRpcWarningAccepted.asStateFlow()
-
-    private val _discordToken = MutableStateFlow(store.getPrefString("discord_token").orEmpty())
-    val discordToken: StateFlow<String> = _discordToken.asStateFlow()
-
-    private val _discordOnlineStatus = MutableStateFlow(store.getDiscordOnlineStatus())
-    val discordOnlineStatus: StateFlow<DiscordOnlineStatus> = _discordOnlineStatus.asStateFlow()
-
-    private val _discordAppName = MutableStateFlow(store.getPrefString("discord_app_name") ?: "YuriMusic")
-    val discordAppName: StateFlow<String> = _discordAppName.asStateFlow()
-
-    private val _discordApplicationId = MutableStateFlow(store.getPrefString("discord_app_id").orEmpty())
-    val discordApplicationId: StateFlow<String> = _discordApplicationId.asStateFlow()
-
-    private val _discordShowTimestamps = MutableStateFlow(store.getFlag("discord_show_timestamps", true))
-    val discordShowTimestamps: StateFlow<Boolean> = _discordShowTimestamps.asStateFlow()
-
-    private val _discordHideWhenPaused = MutableStateFlow(store.getFlag("discord_hide_when_paused_v2", true))
-    val discordHideWhenPaused: StateFlow<Boolean> = _discordHideWhenPaused.asStateFlow()
-
-    private val _discordShowAlbum = MutableStateFlow(store.getFlag("discord_show_album", true))
-    val discordShowAlbum: StateFlow<Boolean> = _discordShowAlbum.asStateFlow()
-
-    private val _discordShowCoverAndIcon = MutableStateFlow(store.getFlag("discord_show_cover_icon", true))
-    val discordShowCoverAndIcon: StateFlow<Boolean> = _discordShowCoverAndIcon.asStateFlow()
-
-    private val _discordShowGetYuriButton = MutableStateFlow(store.getFlag("discord_show_get_yuri_button", true))
-    val discordShowGetYuriButton: StateFlow<Boolean> = _discordShowGetYuriButton.asStateFlow()
-
-    val discordRpcConnectionState: StateFlow<DiscordRpcConnectionState> = DiscordRpcManager.connectionState
 
     // --- Lyrics Copy & Display Settings ---
     private val _enableLyricsCopy = MutableStateFlow(store.getFlag("enable_lyrics_copy", false))
@@ -340,116 +303,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _directSearchHistory.value = emptyList()
     }
 
-    // --- Discord RPC Controls ---
-    private fun pushDiscordConfig() {
-        DiscordRpcManager.applyConfig(
-            DiscordRpcConfig(
-                enabled = _discordRpcEnabled.value,
-                token = _discordToken.value,
-                onlineStatus = _discordOnlineStatus.value,
-                appName = _discordAppName.value,
-                applicationId = _discordApplicationId.value,
-                showTimestamps = _discordShowTimestamps.value,
-                hideWhenPaused = _discordHideWhenPaused.value,
-                showAlbumAndMode = _discordShowAlbum.value,
-                showCoverAndIcon = _discordShowCoverAndIcon.value,
-                showGetYuriButton = _discordShowGetYuriButton.value
-            )
-        )
-    }
-
-    private fun syncDiscordPlayback() {
-        val pos = mediaController?.currentPosition?.takeIf { it >= 0L } ?: _positionMs.value
-        val dur = mediaController?.duration?.takeIf { it > 0L } ?: _durationMs.value
-        DiscordRpcManager.updatePlayback(
-            track = _currentTrack.value,
-            playing = _isPlaying.value,
-            posMs = pos,
-            durMs = dur,
-            isPrivateSession = _privateSession.value
-        )
-    }
-
-    suspend fun testDiscordTokenConnection(token: String): Result<String> =
-        DiscordRpcManager.verifyConnection(token)
-
-    fun enableDiscordRpc(token: String, acceptWarning: Boolean) {
-        val clean = token.trim().removeSurrounding("\"")
-        _discordToken.value = clean
-        store.setPrefString("discord_token", clean)
-        if (acceptWarning) {
-            _discordRpcWarningAccepted.value = true
-            store.setFlag("discord_rpc_warning_accepted", true)
-        }
-        _discordRpcEnabled.value = true
-        store.setFlag("discord_rpc_enabled", true)
-        pushDiscordConfig()
-        syncDiscordPlayback()
-    }
-
-    fun disableDiscordRpc() {
-        _discordRpcEnabled.value = false
-        store.setFlag("discord_rpc_enabled", false)
-        pushDiscordConfig()
-    }
-
-    fun updateDiscordToken(token: String) {
-        val clean = token.trim().removeSurrounding("\"")
-        _discordToken.value = clean
-        store.setPrefString("discord_token", clean)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordOnlineStatus(status: DiscordOnlineStatus) {
-        _discordOnlineStatus.value = status
-        store.setDiscordOnlineStatus(status)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordAppName(name: String) {
-        val clean = name.trim().ifBlank { "YuriMusic" }
-        _discordAppName.value = clean
-        store.setPrefString("discord_app_name", clean)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordShowTimestamps(v: Boolean) {
-        _discordShowTimestamps.value = v
-        store.setFlag("discord_show_timestamps", v)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordHideWhenPaused(v: Boolean) {
-        _discordHideWhenPaused.value = v
-        store.setFlag("discord_hide_when_paused_v2", v)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordShowAlbum(v: Boolean) {
-        _discordShowAlbum.value = v
-        store.setFlag("discord_show_album", v)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordApplicationId(appId: String) {
-        val clean = appId.trim()
-        _discordApplicationId.value = clean
-        store.setPrefString("discord_app_id", clean.takeIf { it.isNotBlank() })
-        pushDiscordConfig()
-    }
-
-    fun setDiscordShowCoverAndIcon(v: Boolean) {
-        _discordShowCoverAndIcon.value = v
-        store.setFlag("discord_show_cover_icon", v)
-        pushDiscordConfig()
-    }
-
-    fun setDiscordShowGetYuriButton(v: Boolean) {
-        _discordShowGetYuriButton.value = v
-        store.setFlag("discord_show_get_yuri_button", v)
-        pushDiscordConfig()
-    }
-
     // --- Lyrics Copy & Display Settings ---
     fun setEnableLyricsCopy(v: Boolean) {
         _enableLyricsCopy.value = v
@@ -562,7 +415,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setPrivateSession(v: Boolean) {
         _privateSession.value = v
         store.setFlag("private_session", v)
-        syncDiscordPlayback()
     }
 
     fun setAudioNormalizerEnabled(v: Boolean) {
@@ -624,6 +476,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedMood = MutableStateFlow<MoodPreset?>(null)
     val selectedMood: StateFlow<MoodPreset?> = _selectedMood.asStateFlow()
+
+    private val _selectedGenre = MutableStateFlow<String?>(null)
+    val selectedGenre: StateFlow<String?> = _selectedGenre.asStateFlow()
+    private var genreJob: Job? = null
+
+    private val _preferredArtists = MutableStateFlow(store.getSelectedArtists())
+    val preferredArtists: StateFlow<List<String>> = _preferredArtists.asStateFlow()
+
+    private val _preferredGenres = MutableStateFlow(store.getSelectedGenres())
+    val preferredGenres: StateFlow<List<String>> = _preferredGenres.asStateFlow()
 
     private var homeRefreshSeed = 0
 
@@ -802,6 +664,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var subtitleJob: Job? = null
     private var videoSearchJob: Job? = null
     private var pendingAutoResumePositionMs: Long? = null
+    @Volatile private var fullPlayerVisible = false
+
+    fun setFullPlayerVisible(visible: Boolean) {
+        fullPlayerVisible = visible
+    }
 
     /** True while we look up the next song's stream (before the player has anything to load). */
     @Volatile private var resolvingStream = false
@@ -960,8 +827,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         restoreLastPlaybackIfNeeded()
         connectMediaService()
-        pushDiscordConfig()
-        syncDiscordPlayback()
         loadHome()
         startProgressTicker()
         // Look for a new version a few seconds after start-up (doesn't slow the launch)
@@ -1068,7 +933,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _currentTrack.value?.let { t ->
                             YuriMusicWidgetProvider.refreshAll(getApplication(), t.title, t.artist, playing)
                         }
-                        syncDiscordPlayback()
                     }
                 }
                 syncPlayingState()
@@ -1099,7 +963,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val d = controller.duration
                             if (d > 0) _durationMs.value = d
                             consecutiveFailures = 0
-                            syncDiscordPlayback()
                             ensureEndlessQueue()
                         } else if (playbackState == Player.STATE_ENDED) {
                             handleTrackEnded()
@@ -1122,7 +985,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var tickCount = 0
             while (true) {
-                delay(150)
+                // Home and other screens only need a light mini-player tick. Keep
+                // the expanded player's seek bar smoother while it is actually open.
+                delay(if (fullPlayerVisible) 250L else 1000L)
                 refreshBuffering() // self-heal if a state callback was missed
                 val player = mediaController
                 if (player != null && player.isPlaying) {
@@ -1152,10 +1017,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         artistNames: List<String>,
         genres: List<String>
     ) {
-        if (selectedChannels.isNotEmpty()) {
-            _followedArtists.value = store.saveFollowedArtists(selectedChannels)
-        }
+        _followedArtists.value = store.saveFollowedArtists(selectedChannels)
         store.saveOnboardingPreferences(artistNames, genres)
+        _preferredArtists.value = artistNames
+        _preferredGenres.value = genres
         _showOnboarding.value = false
         loadHome()
     }
@@ -1411,9 +1276,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Home & Moods ---
     fun loadHome() {
+        genreJob?.cancel()
         viewModelScope.launch {
             _isHomeLoading.value = true
             _selectedMood.value = null
+            _selectedGenre.value = null
             val seed = homeRefreshSeed++
             val shelves = YouTubeMusicClient.fetchHome(
                 favoriteChannels = _followedArtists.value,
@@ -1502,6 +1369,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loadHome()
             return
         }
+        genreJob?.cancel()
+        _selectedGenre.value = null
         _selectedMood.value = mood
         viewModelScope.launch {
             _isHomeLoading.value = true
@@ -1536,6 +1405,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectGenre(genre: String?) {
+        if (genre.isNullOrBlank() || genre == _selectedGenre.value) {
+            loadHome()
+            return
+        }
+        _selectedMood.value = null
+        _selectedGenre.value = genre
+        genreJob?.cancel()
+        genreJob = viewModelScope.launch {
+            _isHomeLoading.value = true
+            val (songs, playlists, artists) = coroutineScope {
+                val songsJob = async {
+                    runCatching { YouTubeMusicClient.search(genre, SearchFilter.SONGS) }.getOrNull()
+                }
+                val playlistsJob = async {
+                    runCatching { YouTubeMusicClient.search(genre, SearchFilter.PLAYLISTS) }.getOrNull()
+                }
+                val artistsJob = async {
+                    runCatching { YouTubeMusicClient.search(genre, SearchFilter.ARTISTS) }.getOrNull()
+                }
+                Triple(songsJob.await(), playlistsJob.await(), artistsJob.await())
+            }
+            if (_selectedGenre.value != genre) {
+                _isHomeLoading.value = false
+                return@launch
+            }
+            _homeShelves.value = listOfNotNull(
+                songs?.tracks?.takeIf { it.isNotEmpty() }?.let {
+                    HomeShelf(title = "$genre songs", subtitle = "Picked from your genres", badge = "GENRE", items = it)
+                },
+                playlists?.playlists?.takeIf { it.isNotEmpty() }?.let {
+                    HomeShelf(title = "$genre playlists", subtitle = "Playlists and albums", badge = "MIX", playlists = it)
+                },
+                artists?.artists?.takeIf { it.isNotEmpty() }?.let {
+                    HomeShelf(title = "Artists in $genre", subtitle = "Explore more artists", badge = "ARTISTS", artists = it)
+                }
+            )
+            _isHomeLoading.value = false
+        }
+    }
+
     // --- Search ---
     fun updateSearchQuery(q: String) {
         _searchQuery.value = q
@@ -1547,17 +1457,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _searchSuggestions.value = emptyList()
             return
         }
+        _searchSuggestions.value = emptyList()
         suggestionJob = viewModelScope.launch {
-            delay(250)
-            _searchSuggestions.value = YouTubeMusicClient.getSearchSuggestions(q)
+            val requestedQuery = q.trim()
+            delay(180)
+            val freshSuggestions = YouTubeMusicClient.getSearchSuggestions(requestedQuery)
+            if (_searchQuery.value.trim() == requestedQuery) {
+                _searchSuggestions.value = freshSuggestions
+            }
         }
-        // Spotify-style: results update while typing (debounced); history is only
-        // saved when the user actually opens or plays something.
+        // YouTube-style: only fetch suggestions while typing; do not auto-search
+        // until the user presses Enter or taps a suggestion.
         searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            delay(450)
-            runSearch(q.trim())
-        }
+        _isSearching.value = false
+        _searchResults.value = SearchResults()
     }
 
     private suspend fun runSearch(clean: String) {
@@ -1952,7 +1865,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _errorBanner.value = null
         recordTrackPlayed(track)
         persistPlaybackSnapshot()
-        syncDiscordPlayback()
 
         playJob = viewModelScope.launch {
             val offlineFile = offlineManager.getOfflineFile(track.id)
@@ -2033,6 +1945,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 videoQuality = _videoQuality.value,
                 preferSubtitles = track.isGeneralVideo
             )
+            // This job is canceled whenever the user skips to another song. Keep
+            // that cancellation from being handled as an unavailable track.
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (streams == null) {
                 resolvingStream = false
                 _isBuffering.value = false
@@ -2075,7 +1990,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (q.isEmpty() || curIdx !in q.indices) return
         val upcoming = q.drop(curIdx + 1)
             .filter { it.id != currentTrackId && offlineManager.getOfflineFile(it.id) == null }
-            .take(2)
+            // Resolving extractor URLs is CPU/network work. Keep only the immediate
+            // next song warm so rapid next still benefits without prefetching a
+            // second song in the background on lower-end devices.
+            .take(1)
         if (upcoming.isEmpty()) return
 
         prefetchJob?.cancel()
@@ -2289,13 +2207,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     controller.volume = 1f
                     _isPlaying.value = false
                     persistPlaybackSnapshot()
-                    syncDiscordPlayback()
                 }
             } else {
                 controller.pause()
                 _isPlaying.value = false
                 persistPlaybackSnapshot()
-                syncDiscordPlayback()
             }
         } else {
             if (controller.playbackState == Player.STATE_ENDED) controller.seekTo(0L)
@@ -2303,7 +2219,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 controller.volume = 0f
                 controller.play()
                 _isPlaying.value = true
-                syncDiscordPlayback()
                 fadeJob = viewModelScope.launch {
                     val steps = 6
                     for (i in 1..steps) {
@@ -2315,7 +2230,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 controller.volume = 1f
                 controller.play()
                 _isPlaying.value = true
-                syncDiscordPlayback()
             }
         }
     }
@@ -2324,7 +2238,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mediaController?.seekTo(ms.coerceAtLeast(0L))
         _positionMs.value = ms.coerceAtLeast(0L)
         persistPlaybackSnapshot()
-        syncDiscordPlayback()
     }
 
     fun togglePlayerMode() {
@@ -2706,7 +2619,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         persistPlaybackSnapshot()
-        DiscordRpcManager.shutdown()
         mediaController?.release()
         super.onCleared()
     }

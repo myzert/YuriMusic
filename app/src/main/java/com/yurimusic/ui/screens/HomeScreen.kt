@@ -33,19 +33,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,10 +59,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,8 +82,6 @@ import com.yurimusic.data.model.YuriPlaylist
 import com.yurimusic.data.model.YuriTrack
 import com.yurimusic.ui.components.BrutalistBox
 import com.yurimusic.ui.components.BrutalistChip
-import com.yurimusic.ui.components.MangaHeroBanner
-import com.yurimusic.ui.components.MangaSectionTitle
 import com.yurimusic.ui.components.LikedSongsArt
 import com.yurimusic.ui.components.NowPlayingOverlay
 import com.yurimusic.ui.components.BrutalistSticker
@@ -102,7 +111,10 @@ fun HomeScreen(
     showDailyMix: Boolean = true,
     likedCount: Int = 0,
     onOpenLiked: () -> Unit = {},
-    onTogglePlayPause: () -> Unit = {}
+    onTogglePlayPause: () -> Unit = {},
+    preferredGenres: List<String> = emptyList(),
+    selectedGenre: String? = null,
+    onSelectGenre: (String?) -> Unit = {}
 ) {
     val p = LocalYuriPalette.current
 
@@ -114,9 +126,49 @@ fun HomeScreen(
         val dailyMixVisible = showDailyMix && dailyMixDismissedDay != today.toEpochDay()
         val mixIsCurrent = currentTrack != null && heroTracks.any { it.id == currentTrack.id }
         val hasQuickPicks = firstShelfTracks.isNotEmpty() || likedCount > 0
+        val listState = rememberLazyListState()
+        var pullDistance by remember { mutableFloatStateOf(0f) }
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val refreshThreshold = with(density) { 110.dp.toPx() }
+        val pullConnection = remember(listState, isLoading, onRefresh, refreshThreshold) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    val atTop = !listState.canScrollBackward &&
+                        listState.firstVisibleItemIndex == 0 &&
+                        listState.firstVisibleItemScrollOffset == 0
+                    if (!isLoading && source == NestedScrollSource.Drag && atTop && available.y > 0f && consumed.y == 0f) {
+                        pullDistance = (pullDistance + available.y * 0.5f).coerceAtMost(refreshThreshold * 1.35f)
+                        return Offset(0f, available.y)
+                    }
+                    return Offset.Zero
+                }
 
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (pullDistance > 0f && available.y < 0f) {
+                        val consumedY = minOf(-available.y, pullDistance)
+                        pullDistance -= consumedY
+                        return Offset(0f, -consumedY)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (!isLoading && pullDistance >= refreshThreshold) onRefresh()
+                    pullDistance = 0f
+                    return Velocity.Zero
+                }
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    pullDistance = 0f
+                    return Velocity.Zero
+                }
+            }
+        }
+
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        modifier = Modifier.fillMaxSize().nestedScroll(pullConnection),
         contentPadding = PaddingValues(horizontal = if (isWideTablet) 24.dp else 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -143,16 +195,6 @@ fun HomeScreen(
                     letterSpacing = (-0.5).sp
                 )
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = p.ink,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
             }
         }
 
@@ -181,10 +223,21 @@ fun HomeScreen(
                     }
                 } else {
                     item(key = "all") {
-                        BrutalistChip(label = "All", selected = true, onClick = { onSelectMood(null) })
+                        BrutalistChip(
+                            label = "All",
+                            selected = selectedGenre == null,
+                            onClick = { onSelectMood(null) }
+                        )
                     }
                     items(MoodPreset.entries, key = { it.name }) { mood ->
                         BrutalistChip(label = mood.label, selected = false, onClick = { onSelectMood(mood) })
+                    }
+                    items(preferredGenres, key = { "genre_$it" }) { genre ->
+                        BrutalistChip(
+                            label = genre,
+                            selected = selectedGenre == genre,
+                            onClick = { onSelectGenre(if (selectedGenre == genre) null else genre) }
+                        )
                     }
                 }
             }
@@ -202,11 +255,11 @@ fun HomeScreen(
                         modifier = Modifier.weight(0.9f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        MangaSectionTitle(text = "Featured for you")
-                        MangaHeroBanner(
+                        SpotifyDailyMixCard(
                             eyebrow = "Daily Mix • " + today.format(
                                 java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
                             ),
+                            artworkUrl = heroTracks.firstOrNull()?.highResThumbnail,
                             onDismiss = onDismissDailyMix,
                             title = "Your daily mix",
                             subtitle = if (heroTracks.isNotEmpty()) {
@@ -232,7 +285,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1.1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        MangaSectionTitle(text = "Quick picks")
+                        HomeSectionTitle(text = "Quick picks")
                         val tiles: List<YuriTrack?> = listOf<YuriTrack?>(null) + firstShelfTracks.take(5)
                         val pairs = tiles.chunked(2)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,10 +329,11 @@ fun HomeScreen(
                     visible = dailyMixVisible,
                     exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
                 ) {
-                    MangaHeroBanner(
+                    SpotifyDailyMixCard(
                         eyebrow = "Daily Mix • " + today.format(
                             java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
                         ),
+                        artworkUrl = heroTracks.firstOrNull()?.highResThumbnail,
                         onDismiss = onDismissDailyMix,
                         title = "Your daily mix",
                         subtitle = if (heroTracks.isNotEmpty()) {
@@ -330,7 +384,7 @@ fun HomeScreen(
         // Spotify-style "Jump Back In / Quick Picks" Grid when not already shown alongside Daily Mix
         if (!(isWideTablet && dailyMixVisible) && hasQuickPicks) {
             item(key = "quick_grid_header") {
-                MangaSectionTitle(text = "Quick picks")
+                HomeSectionTitle(text = "Quick picks")
             }
             item(key = "quick_grid_body") {
                 // null = the pinned "Liked Songs" tile (Spotify puts it first)
@@ -377,7 +431,7 @@ fun HomeScreen(
             if (displayItems.isEmpty() && shelf.playlists.isEmpty() && shelf.artists.isEmpty()) return@forEachIndexed
 
             item(key = "shelf_header_$index") {
-                MangaSectionTitle(
+                HomeSectionTitle(
                     text = shelf.title,
                     subtitle = shelf.subtitle,
                     modifier = Modifier.padding(top = 6.dp)
@@ -447,7 +501,7 @@ fun HomeScreen(
                             }
                         }
                     } else {
-                        items(displayItems.take(6), key = { "qp_extra_${it.id}" }) { track ->
+                        items(displayItems.take(6), key = { "qp_extra_${it.id}" }, contentType = { "quick_pick_track" }) { track ->
                             TrackRowItem(
                                 track = track,
                                 isCurrent = currentTrack?.id == track.id,
@@ -459,12 +513,12 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    item(key = "shelf_row_$index") {
+                    item(key = "shelf_row_$index", contentType = "track_carousel") {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(end = 8.dp, bottom = 4.dp)
                         ) {
-                            items(displayItems, key = { "card_${index}_${it.id}" }) { track ->
+                            items(displayItems.take(12), key = { "card_${index}_${it.id}" }, contentType = { "track_card" }) { track ->
                                 TrackCarouselCard(
                                     track = track,
                                     isCurrent = currentTrack?.id == track.id,
@@ -477,12 +531,12 @@ fun HomeScreen(
             }
 
             if (shelf.playlists.isNotEmpty()) {
-                item(key = "shelf_pl_$index") {
+                item(key = "shelf_pl_$index", contentType = "playlist_carousel") {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(end = 8.dp, bottom = 4.dp)
                     ) {
-                        items(shelf.playlists, key = { "pl_${index}_${it.id}" }) { pl ->
+                        items(shelf.playlists.take(12), key = { "pl_${index}_${it.id}" }, contentType = { "playlist_card" }) { pl ->
                             PlaylistCarouselCard(
                                 playlist = pl,
                                 onClick = { onOpenPlaylist(pl) }
@@ -495,6 +549,126 @@ fun HomeScreen(
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
+        if (pullDistance > 16f || isLoading) {
+            val indicatorY = with(androidx.compose.ui.platform.LocalDensity.current) {
+                (pullDistance - 48.dp.toPx()).coerceAtLeast(8.dp.toPx()).toDp()
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = if (isLoading) 10.dp else indicatorY)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(p.surfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                } else {
+                    CircularProgressIndicator(
+                        progress = { (pullDistance / refreshThreshold).coerceIn(0f, 1f) },
+                        color = p.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun HomeSectionTitle(text: String, modifier: Modifier = Modifier, subtitle: String = "") {
+    val p = LocalYuriPalette.current
+    Column(modifier = modifier.padding(top = 4.dp)) {
+        Text(text, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = p.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SpotifyDailyMixCard(
+    eyebrow: String,
+    artworkUrl: String?,
+    onDismiss: () -> Unit,
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalYuriPalette.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(170.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(p.accent, p.surfaceElevated)))
+    ) {
+        if (!artworkUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(178.dp)
+                    .alpha(0.72f)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(150.dp)
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                BrutalistVisualizerBars(isPlaying = false)
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.horizontalGradient(listOf(p.accent, p.accent.copy(alpha = 0.95f), Color.Transparent)))
+        )
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(32.dp)
+                .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+        ) {
+            Icon(Icons.Default.Close, contentDescription = "Hide Daily Mix", tint = Color.White, modifier = Modifier.size(17.dp))
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.76f)
+                .padding(start = 16.dp, end = 8.dp)
+        ) {
+            Text(eyebrow.uppercase(), color = p.onAccent.copy(alpha = 0.8f), fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.sp, maxLines = 1)
+            Spacer(Modifier.height(5.dp))
+            Text(title, color = p.onAccent, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 25.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Text(subtitle, color = p.onAccent.copy(alpha = 0.78f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(11.dp))
+            Text(
+                actionLabel,
+                color = p.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(p.surface)
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
     }
 }
 
@@ -520,7 +694,7 @@ private fun QuickPickGridCard(
         ) {
             Box(modifier = Modifier.size(54.dp)) {
                 AsyncImage(
-                    model = track.highResThumbnail,
+                    model = quickPickThumbnail(track),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -545,6 +719,12 @@ private fun QuickPickGridCard(
         }
     }
 }
+
+private fun quickPickThumbnail(track: YuriTrack): String =
+    track.thumbnailUrl.ifBlank { track.highResThumbnail }
+        .replace("w120-h120", "w256-h256")
+        .replace("w60-h60", "w256-h256")
+        .replace("=w120", "=w256")
 
 /** Spotify-style "Liked Songs" tile: purple→blue gradient with a white heart. */
 @Composable
